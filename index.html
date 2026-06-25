@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>M-Tech POS</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0a1f3d">
+<style>
+  :root{
+    --navy:#0a1f3d;
+    --navy-deep:#061427;
+    --gold:#c9a227;
+    --gold-soft:#e0c068;
+    --cream:#f7f4ec;
+    --ink:#1a1f2b;
+    --gray:#6b7280;
+    --line:#e5e1d4;
+    --danger:#b3261e;
+    --ok:#1e6b3a;
+    --radius:10px;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+    background:var(--cream);
+    color:var(--ink);
+    -webkit-tap-highlight-color:transparent;
+  }
+  .app{display:flex;flex-direction:column;height:100vh;}
+
+  /* ---- LOGIN SCREEN ---- */
+  .login-screen{
+    height:100vh;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(160deg,var(--navy) 0%,var(--navy-deep) 100%);
+    padding:20px;
+  }
+  .login-card{
+    background:#fff;border-radius:16px;padding:36px 30px;max-width:380px;width:100%;
+    box-shadow:0 20px 60px rgba(0,0,0,0.3);
+  }
+  .login-crest{
+    width:84px;height:84px;border-radius:50%;margin:0 auto 16px;
+    overflow:hidden;display:flex;align-items:center;justify-content:center;
+    box-shadow:0 2px 10px rgba(10,31,61,0.15);
+  }
+  .login-crest img{width:100%;height:100%;object-fit:cover;}
+  .login-title{text-align:center;font-weight:700;font-size:19px;color:var(--navy);margin-bottom:4px;}
+  .login-sub{text-align:center;font-size:13px;color:var(--gray);margin-bottom:6px;}
+  .login-shop-details{
+    text-align:center;font-size:11px;color:var(--gray);line-height:1.6;margin-bottom:22px;
+    padding-bottom:18px;border-bottom:1px solid var(--line);
+  }
+  .login-card input{
+    width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:10px;
+    font-size:15px;margin-bottom:12px;
+  }
+  .login-card input:focus{outline:2px solid var(--gold);border-color:var(--gold);}
+  .login-btn{
+    width:100%;padding:14px;background:var(--navy);color:#fff;border:none;border-radius:10px;
+    font-size:15px;font-weight:700;cursor:pointer;margin-top:6px;
+  }
+  .login-btn:disabled{background:var(--gray);}
+  .login-error{
+    background:#fdeaea;color:var(--danger);padding:10px 12px;border-radius:8px;
+    font-size:13px;margin-bottom:12px;display:none;
+  }
+  .login-error.show{display:block;}
+  .login-offline-note{
+    text-align:center;font-size:12px;color:var(--gray);margin-top:16px;
+  }
+
+  /* Top bar */
+  .topbar{
+    background:var(--navy);
+    color:var(--cream);
+    padding:14px 18px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    flex-shrink:0;
+    gap:10px;
+  }
+  .brand{display:flex;align-items:center;gap:10px;min-width:0;}
+  .brand .crest{
+    width:32px;height:32px;border-radius:50%;flex-shrink:0;
+    overflow:hidden;display:flex;align-items:center;justify-content:center;
+  }
+  .brand .crest img{width:100%;height:100%;object-fit:cover;}
+  .brand .title{font-weight:600;font-size:16px;letter-spacing:0.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .topbar-right{display:flex;align-items:center;gap:14px;flex-shrink:0;}
+  .location-select{
+    background:var(--navy-deep);color:var(--gold-soft);border:1px solid rgba(224,192,104,0.4);
+    border-radius:8px;padding:7px 10px;font-size:12px;font-weight:600;
+  }
+  .status-dot{
+    width:9px;height:9px;border-radius:50%;
+    background:var(--ok);
+    box-shadow:0 0 0 3px rgba(30,107,58,0.25);
+  }
+  .status-dot.offline{background:var(--gray);box-shadow:0 0 0 3px rgba(107,114,128,0.25);}
+  .status-dot.syncing{background:var(--gold);box-shadow:0 0 0 3px rgba(201,162,39,0.25);}
+  .status-wrap{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--cream);opacity:0.85;white-space:nowrap;}
+  .logout-link{color:var(--gold-soft);font-size:12px;font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap;}
+
+  /* Tabs */
+  .tabs{display:flex;background:var(--navy-deep);flex-shrink:0;overflow-x:auto;}
+  .tab{
+    padding:12px 18px;color:rgba(247,244,236,0.6);font-size:13px;font-weight:600;
+    letter-spacing:0.3px;cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap;user-select:none;
+  }
+  .tab.active{color:var(--gold-soft);border-bottom-color:var(--gold);}
+
+  .screen{flex:1;overflow-y:auto;display:none;}
+  .screen.active{display:block;}
+
+  /* ---- POS SCREEN ---- */
+  .pos-layout{display:flex;height:100%;}
+  .pos-catalog{flex:1.3;overflow-y:auto;padding:16px;border-right:1px solid var(--line);}
+  .pos-cart{flex:1;display:flex;flex-direction:column;background:#fff;}
+  .search-bar{position:sticky;top:0;background:var(--cream);padding-bottom:10px;z-index:5;}
+  .search-bar input{
+    width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:var(--radius);
+    font-size:15px;background:#fff;
+  }
+  .search-bar input:focus{outline:2px solid var(--gold);border-color:var(--gold);}
+  .item-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:10px;}
+  .item-card{
+    background:#fff;border:1px solid var(--line);border-radius:var(--radius);
+    padding:12px;cursor:pointer;transition:transform 0.08s, box-shadow 0.08s;
+    display:flex;flex-direction:column;gap:4px;
+  }
+  .item-card:hover{box-shadow:0 2px 10px rgba(10,31,61,0.08);}
+  .item-card:active{transform:scale(0.97);}
+  .item-card.out-of-stock{opacity:0.45;cursor:not-allowed;}
+  .item-card .iname{font-weight:600;font-size:14px;line-height:1.3;}
+  .item-card .icat{font-size:11px;color:var(--gray);text-transform:uppercase;letter-spacing:0.4px;}
+  .item-card .iprice{font-size:15px;font-weight:700;color:var(--navy);margin-top:auto;}
+  .item-card .istock{font-size:11px;color:var(--gray);}
+  .item-card .istock.low{color:var(--danger);font-weight:600;}
+  .cart-header{padding:16px;border-bottom:1px solid var(--line);font-weight:700;font-size:15px;display:flex;justify-content:space-between;align-items:center;}
+  .cart-lines{flex:1;overflow-y:auto;padding:8px 16px;}
+  .cart-line{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line);}
+  .cart-line .cl-name{flex:1;font-size:14px;font-weight:600;}
+  .qty-control{display:flex;align-items:center;gap:6px;}
+  .qty-btn{
+    width:28px;height:28px;border-radius:6px;border:1px solid var(--line);background:#fff;
+    font-size:16px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--navy);
+  }
+  .qty-val{min-width:24px;text-align:center;font-weight:700;font-size:14px;}
+  .cl-price{min-width:72px;text-align:right;font-weight:700;font-size:14px;}
+  .cl-remove{color:var(--danger);font-size:12px;background:none;border:none;cursor:pointer;padding:4px;}
+  .cart-empty{padding:40px 20px;text-align:center;color:var(--gray);font-size:14px;}
+  .cart-footer{padding:16px;border-top:1px solid var(--line);background:var(--cream);}
+  .cart-total-row{display:flex;justify-content:space-between;font-size:18px;font-weight:700;margin-bottom:12px;color:var(--navy);}
+  .payment-row{display:flex;gap:8px;margin-bottom:12px;}
+  .pay-btn{
+    flex:1;padding:11px;border:1.5px solid var(--line);border-radius:var(--radius);background:#fff;
+    font-weight:600;font-size:13px;cursor:pointer;color:var(--ink);
+  }
+  .pay-btn.selected{border-color:var(--navy);background:var(--navy);color:#fff;}
+  .customer-input{
+    width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius);
+    font-size:14px;margin-bottom:12px;
+  }
+  .checkout-btn{
+    width:100%;padding:14px;background:var(--navy);color:#fff;border:none;border-radius:var(--radius);
+    font-size:15px;font-weight:700;cursor:pointer;letter-spacing:0.3px;
+  }
+  .checkout-btn:disabled{background:var(--gray);cursor:not-allowed;}
+  .checkout-btn:active:not(:disabled){background:var(--navy-deep);}
+
+  /* ---- INVENTORY / HISTORY SCREENS ---- */
+  .inv-wrap{padding:16px;max-width:1100px;margin:0 auto;}
+  .inv-toolbar{display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap;align-items:center;}
+  .inv-toolbar input[type=text]{flex:1;min-width:160px;padding:11px 14px;border:1px solid var(--line);border-radius:var(--radius);font-size:14px;}
+  .btn-primary{
+    background:var(--navy);color:#fff;border:none;padding:11px 18px;border-radius:var(--radius);
+    font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap;
+  }
+  .btn-secondary{
+    background:#fff;color:var(--navy);border:1.5px solid var(--navy);padding:10px 16px;border-radius:var(--radius);
+    font-weight:600;font-size:13px;cursor:pointer;white-space:nowrap;
+  }
+  table{width:100%;border-collapse:collapse;background:#fff;border-radius:var(--radius);overflow:hidden;}
+  thead th{
+    text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:0.4px;color:var(--gray);
+    padding:10px 12px;border-bottom:2px solid var(--line);
+  }
+  tbody td{padding:12px;border-bottom:1px solid var(--line);font-size:14px;}
+  tbody tr:hover{background:#fafaf7;}
+  .stock-badge{padding:3px 9px;border-radius:20px;font-size:12px;font-weight:600;}
+  .stock-badge.ok{background:#e6f3ea;color:var(--ok);}
+  .stock-badge.low{background:#fdeaea;color:var(--danger);}
+  .icon-btn{background:none;border:none;cursor:pointer;font-size:13px;padding:4px 8px;border-radius:6px;color:var(--navy);}
+  .icon-btn.danger{color:var(--danger);}
+  .icon-btn:hover{background:var(--line);}
+  .row-actions{display:flex;gap:6px;}
+  .pending-badge{
+    display:inline-block;background:#fff4e0;color:#9a6b00;font-size:11px;font-weight:600;
+    padding:2px 8px;border-radius:10px;margin-left:6px;
+  }
+
+  /* ---- MODALS ---- */
+  .modal-overlay{
+    position:fixed;inset:0;background:rgba(10,20,40,0.5);display:none;
+    align-items:center;justify-content:center;z-index:100;padding:16px;
+  }
+  .modal-overlay.active{display:flex;}
+  .modal{background:#fff;border-radius:14px;padding:22px;max-width:440px;width:100%;max-height:85vh;overflow-y:auto;}
+  .modal h3{margin:0 0 16px;color:var(--navy);font-size:17px;}
+  .form-row{margin-bottom:12px;}
+  .form-row label{display:block;font-size:12px;font-weight:600;color:var(--gray);margin-bottom:5px;text-transform:uppercase;letter-spacing:0.3px;}
+  .form-row input,.form-row select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:14px;}
+  .form-row-pair{display:flex;gap:10px;}
+  .form-row-pair .form-row{flex:1;}
+  .modal-actions{display:flex;gap:10px;margin-top:18px;}
+  .modal-actions button{flex:1;padding:12px;border-radius:8px;font-weight:600;font-size:14px;cursor:pointer;}
+  .modal-actions .cancel{background:#f0f0eb;border:none;color:var(--ink);}
+  .modal-actions .save{background:var(--navy);border:none;color:#fff;}
+  .receipt{font-family:'Courier New',monospace;font-size:13px;line-height:1.5;}
+  .receipt .r-center{text-align:center;}
+  .receipt hr{border:none;border-top:1px dashed #999;margin:8px 0;}
+  .receipt .r-line{display:flex;justify-content:space-between;}
+  .receipt .r-total{font-weight:700;font-size:15px;}
+
+  .toast{
+    position:fixed;bottom:24px;left:50%;transform:translateX(-50%);
+    background:var(--navy-deep);color:#fff;padding:12px 22px;border-radius:30px;
+    font-size:13px;font-weight:600;z-index:200;box-shadow:0 4px 16px rgba(0,0,0,0.2);
+    opacity:0;transition:opacity 0.2s;pointer-events:none;
+  }
+  .toast.show{opacity:1;}
+  .toast.error{background:var(--danger);}
+
+  @media (max-width:760px){
+    .pos-layout{flex-direction:column;}
+    .pos-catalog{border-right:none;border-bottom:1px solid var(--line);max-height:55vh;}
+    .item-grid{grid-template-columns:repeat(auto-fill,minmax(130px,1fr));}
+    table{font-size:13px;}
+    thead th:nth-child(3),tbody td:nth-child(3){display:none;}
+    .brand .title{font-size:14px;}
+  }
+</style>
+</head>
+<body>
+
+<!-- LOGIN SCREEN -->
+<div class="login-screen" id="loginScreen">
+  <div class="login-card">
+    <div class="login-crest" id="loginCrest"></div>
+    <div class="login-title">M-Tech POS</div>
+    <div class="login-sub">Sign in to continue</div>
+    <div class="login-shop-details">
+      Block L, Shop No. 5 &amp; 6, Al-Madina Plaza<br>
+      Farm Centre, Kano · 09026272813
+    </div>
+    <div class="login-error" id="loginError"></div>
+    <input type="text" id="loginUsername" placeholder="Username" autocomplete="username">
+    <input type="password" id="loginPassword" placeholder="Password" autocomplete="current-password">
+    <button class="login-btn" id="loginBtn">Sign In</button>
+    <div class="login-offline-note" id="loginOfflineNote" style="display:none;">
+      No internet connection — you'll need to connect at least once to sign in.
+    </div>
+  </div>
+</div>
+
+<!-- MAIN APP -->
+<div class="app" id="mainApp" style="display:none;">
+  <div class="topbar">
+    <div class="brand">
+      <div class="crest" id="topbarCrest"></div>
+      <div class="title" id="locationTitle">M-Tech POS</div>
+    </div>
+    <div class="topbar-right">
+      <select class="location-select" id="locationSwitcher" style="display:none;"></select>
+      <div class="status-wrap">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">Online</span>
+      </div>
+      <span class="logout-link" id="logoutBtn">Sign Out</span>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <div class="tab active" data-screen="pos">Sell</div>
+    <div class="tab" data-screen="inventory">Inventory</div>
+    <div class="tab" data-screen="history">Sales History</div>
+  </div>
+
+  <!-- POS SCREEN -->
+  <div class="screen active" id="screen-pos">
+    <div class="pos-layout">
+      <div class="pos-catalog">
+        <div class="search-bar">
+          <input type="text" id="searchInput" placeholder="Search items by name, brand, or model...">
+        </div>
+        <div class="item-grid" id="itemGrid"></div>
+      </div>
+      <div class="pos-cart">
+        <div class="cart-header">
+          <span>Current Sale</span>
+          <button class="icon-btn" id="clearCartBtn" style="display:none;">Clear</button>
+        </div>
+        <div class="cart-lines" id="cartLines">
+          <div class="cart-empty">Tap an item to add it to the sale</div>
+        </div>
+        <div class="cart-footer">
+          <div class="cart-total-row">
+            <span>Total</span>
+            <span id="cartTotal">₦0</span>
+          </div>
+          <div class="payment-row">
+            <button class="pay-btn selected" data-method="cash">Cash</button>
+            <button class="pay-btn" data-method="transfer">Transfer</button>
+          </div>
+          <input type="text" class="customer-input" id="customerName" placeholder="Customer name (optional)">
+          <button class="checkout-btn" id="checkoutBtn" disabled>Complete Sale</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- INVENTORY SCREEN -->
+  <div class="screen" id="screen-inventory">
+    <div class="inv-wrap">
+      <div class="inv-toolbar">
+        <input type="text" id="invSearch" placeholder="Search inventory...">
+        <button class="btn-secondary" id="lowStockFilterBtn">Low stock only</button>
+        <button class="btn-primary" id="addItemBtn">+ Add Item</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>Item</th><th>Category</th><th>Cost</th><th>Sell Price</th><th>Stock</th><th></th></tr></thead>
+          <tbody id="invTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- HISTORY SCREEN -->
+  <div class="screen" id="screen-history">
+    <div class="inv-wrap">
+      <div class="inv-toolbar">
+        <input type="text" id="historySearch" placeholder="Search by customer name...">
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>Date</th><th>Customer</th><th>Payment</th><th>Items</th><th>Total</th><th></th></tr></thead>
+          <tbody id="historyTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add/Edit Item Modal -->
+<div class="modal-overlay" id="itemModalOverlay">
+  <div class="modal">
+    <h3 id="itemModalTitle">Add Item</h3>
+    <div class="form-row"><label>Item Name</label><input type="text" id="f_name" placeholder="e.g. iPhone 11 OLED Screen"></div>
+    <div class="form-row-pair">
+      <div class="form-row"><label>Category</label>
+        <select id="f_category">
+          <option>LCD</option><option>OLED</option><option>Incell</option><option>Battery</option>
+          <option>Charging Port</option><option>Accessory</option><option>Other</option>
+        </select>
+      </div>
+      <div class="form-row"><label>Brand</label><input type="text" id="f_brand" placeholder="e.g. Samsung"></div>
+    </div>
+    <div class="form-row"><label>Compatibility / Model</label><input type="text" id="f_compat" placeholder="e.g. iPhone 11, 11 Pro"></div>
+    <div class="form-row-pair">
+      <div class="form-row"><label>Cost Price (₦)</label><input type="number" id="f_cost" placeholder="0"></div>
+      <div class="form-row"><label>Sell Price (₦)</label><input type="number" id="f_sell" placeholder="0"></div>
+    </div>
+    <div class="form-row-pair">
+      <div class="form-row"><label>Quantity in Stock</label><input type="number" id="f_qty" placeholder="0"></div>
+      <div class="form-row"><label>Low Stock Alert Below</label><input type="number" id="f_threshold" placeholder="3"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="cancel" id="itemModalCancel">Cancel</button>
+      <button class="save" id="itemModalSave">Save Item</button>
+    </div>
+  </div>
+</div>
+
+<!-- Receipt Modal -->
+<div class="modal-overlay" id="receiptModalOverlay">
+  <div class="modal">
+    <div class="receipt" id="receiptContent"></div>
+    <div class="modal-actions">
+      <button class="cancel" id="receiptCloseBtn">Close</button>
+      <button class="save" id="receiptPrintBtn">Print</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script type="module">
+import * as api from './src/api.js';
+import * as local from './src/localdb.js';
+import * as sync from './src/sync.js';
+import { LOGO_DATA_URI } from './src/logo.js';
+
+// ---------- STATE ----------
+let currentUser = null; // { id, name, role, locationId }
+let currentLocationId = null; // the location we're actively viewing/operating on
+let allLocations = [];
+let items = [];
+let cart = [];
+let selectedPayment = 'cash';
+let editingItemClientId = null;
+
+const fmt = (n) => '₦' + Number(n).toLocaleString('en-NG');
+
+function showToast(msg, isError = false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isError ? ' error' : '');
+  setTimeout(() => { t.className = 'toast'; }, 2200);
+}
+
+function escapeHtml(str) {
+  const d = document.createElement('div');
+  d.textContent = str || '';
+  return d.innerHTML;
+}
+
+// ---------- LOGIN ----------
+
+function showLogin() {
+  document.getElementById('loginScreen').style.display = 'flex';
+  document.getElementById('mainApp').style.display = 'none';
+  document.getElementById('loginOfflineNote').style.display = navigator.onLine ? 'none' : 'block';
+}
+
+function showApp() {
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('mainApp').style.display = 'flex';
+}
+
+document.getElementById('loginBtn').addEventListener('click', async () => {
+  const username = document.getElementById('loginUsername').value.trim();
+  const password = document.getElementById('loginPassword').value;
+  const errorEl = document.getElementById('loginError');
+  errorEl.classList.remove('show');
+
+  if (!username || !password) {
+    errorEl.textContent = 'Enter username and password';
+    errorEl.classList.add('show');
+    return;
+  }
+
+  if (!navigator.onLine) {
+    errorEl.textContent = 'No internet connection. Connect and try again.';
+    errorEl.classList.add('show');
+    return;
+  }
+
+  try {
+    const user = await api.login(username, password);
+    currentUser = user;
+    localStorage.setItem('mtech_user', JSON.stringify(user));
+    await afterLogin();
+  } catch (err) {
+    errorEl.textContent = err.message || 'Login failed';
+    errorEl.classList.add('show');
+  }
+});
+
+document.getElementById('logoutBtn').addEventListener('click', () => {
+  api.logout();
+  localStorage.removeItem('mtech_user');
+  currentUser = null;
+  showLogin();
+});
+
+async function afterLogin() {
+  allLocations = await api.fetchLocations().catch(() => []);
+
+  if (currentUser.role === 'owner') {
+    const switcher = document.getElementById('locationSwitcher');
+    switcher.innerHTML = allLocations.map(l => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join('');
+    switcher.style.display = 'block';
+    currentLocationId = allLocations[0] ? allLocations[0].id : null;
+    switcher.value = currentLocationId;
+    switcher.addEventListener('change', async () => {
+      currentLocationId = Number(switcher.value);
+      updateLocationTitle();
+      await refreshAfterLocationChange();
+    });
+  } else {
+    currentLocationId = currentUser.locationId;
+  }
+
+  updateLocationTitle();
+  showApp();
+  await refreshAfterLocationChange();
+
+  sync.startAutoSync(() => currentLocationId);
+}
+
+function updateLocationTitle() {
+  const loc = allLocations.find(l => l.id === currentLocationId);
+  document.getElementById('locationTitle').textContent = loc ? loc.name : 'M-Tech POS';
+}
+
+async function refreshAfterLocationChange() {
+  await sync.trySync(currentLocationId);
+  await loadItems();
+  renderItemGrid();
+  cart = [];
+  renderCart();
+}
+
+// ---------- ONLINE / SYNC STATUS ----------
+function updateOnlineStatus() {
+  const dot = document.getElementById('statusDot');
+  const text = document.getElementById('statusText');
+  if (navigator.onLine) {
+    dot.classList.remove('offline');
+    text.textContent = 'Online';
+  } else {
+    dot.classList.add('offline');
+    text.textContent = 'Offline — saving locally';
+  }
+}
+window.addEventListener('online', updateOnlineStatus);
+window.addEventListener('offline', updateOnlineStatus);
+
+sync.onSyncEvent((event) => {
+  const dot = document.getElementById('statusDot');
+  const text = document.getElementById('statusText');
+  if (event.type === 'sync:start') {
+    dot.classList.add('syncing');
+    text.textContent = 'Syncing...';
+  } else if (event.type === 'sync:success') {
+    dot.classList.remove('syncing');
+    updateOnlineStatus();
+    loadItems().then(renderItemGrid);
+    if (document.getElementById('screen-inventory').classList.contains('active')) renderInventoryTable();
+    if (document.getElementById('screen-history').classList.contains('active')) renderHistoryTable();
+  } else if (event.type === 'sync:error') {
+    dot.classList.remove('syncing');
+    updateOnlineStatus();
+  }
+});
+
+// ---------- TABS ----------
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById('screen-' + tab.dataset.screen).classList.add('active');
+    if (tab.dataset.screen === 'inventory') renderInventoryTable();
+    if (tab.dataset.screen === 'history') renderHistoryTable();
+  });
+});
+
+// ---------- LOAD DATA ----------
+async function loadItems() {
+  const all = await local.getAllItemsLocal();
+  items = all.filter(i => !i.deleted);
+}
+
+// ---------- POS: ITEM GRID ----------
+function renderItemGrid() {
+  const grid = document.getElementById('itemGrid');
+  const query = document.getElementById('searchInput').value.trim().toLowerCase();
+  const filtered = items.filter(it => {
+    if (!query) return true;
+    return (it.name + ' ' + it.brand + ' ' + it.compatibility + ' ' + it.category).toLowerCase().includes(query);
+  });
+
+  if (filtered.length === 0) {
+    grid.innerHTML = '<div class="cart-empty" style="grid-column:1/-1;">No items found. Add items in the Inventory tab.</div>';
+    return;
+  }
+
+  grid.innerHTML = filtered.map(it => {
+    const outOfStock = it.qty <= 0;
+    const low = it.qty > 0 && it.qty <= it.lowStockThreshold;
+    return `
+      <div class="item-card ${outOfStock ? 'out-of-stock' : ''}" data-id="${it.clientId}">
+        <div class="iname">${escapeHtml(it.name)}</div>
+        <div class="icat">${escapeHtml(it.category)}${it.brand ? ' · ' + escapeHtml(it.brand) : ''}</div>
+        <div class="iprice">${fmt(it.sellPrice)}</div>
+        <div class="istock ${low ? 'low' : ''}">${outOfStock ? 'Out of stock' : it.qty + ' in stock'}</div>
+      </div>
+    `;
+  }).join('');
+
+  grid.querySelectorAll('.item-card').forEach(card => {
+    card.addEventListener('click', () => {
+      if (card.classList.contains('out-of-stock')) return;
+      addToCart(card.dataset.id);
+    });
+  });
+}
+
+document.getElementById('searchInput').addEventListener('input', renderItemGrid);
+
+// ---------- CART ----------
+function addToCart(itemClientId) {
+  const item = items.find(i => i.clientId === itemClientId);
+  if (!item) return;
+  const existing = cart.find(c => c.itemClientId === itemClientId);
+  const currentQtyInCart = existing ? existing.qty : 0;
+  if (currentQtyInCart + 1 > item.qty) {
+    showToast(`Only ${item.qty} in stock`, true);
+    return;
+  }
+  if (existing) {
+    existing.qty += 1;
+  } else {
+    cart.push({ itemClientId, itemServerId: item.serverId, name: item.name, qty: 1, priceEach: item.sellPrice });
+  }
+  renderCart();
+}
+
+function changeCartQty(itemClientId, delta) {
+  const line = cart.find(c => c.itemClientId === itemClientId);
+  if (!line) return;
+  const item = items.find(i => i.clientId === itemClientId);
+  const newQty = line.qty + delta;
+  if (newQty <= 0) {
+    cart = cart.filter(c => c.itemClientId !== itemClientId);
+  } else if (newQty > item.qty) {
+    showToast(`Only ${item.qty} in stock`, true);
+    return;
+  } else {
+    line.qty = newQty;
+  }
+  renderCart();
+}
+
+function removeFromCart(itemClientId) {
+  cart = cart.filter(c => c.itemClientId !== itemClientId);
+  renderCart();
+}
+
+function renderCart() {
+  const linesEl = document.getElementById('cartLines');
+  const clearBtn = document.getElementById('clearCartBtn');
+  const checkoutBtn = document.getElementById('checkoutBtn');
+
+  if (cart.length === 0) {
+    linesEl.innerHTML = '<div class="cart-empty">Tap an item to add it to the sale</div>';
+    clearBtn.style.display = 'none';
+    checkoutBtn.disabled = true;
+  } else {
+    clearBtn.style.display = 'block';
+    checkoutBtn.disabled = false;
+    linesEl.innerHTML = cart.map(line => `
+      <div class="cart-line" data-id="${line.itemClientId}">
+        <div style="flex:1;">
+          <div class="cl-name">${escapeHtml(line.name)}</div>
+          <div class="cl-sub" style="font-size:12px;color:var(--gray);">${fmt(line.priceEach)} each</div>
+        </div>
+        <div class="qty-control">
+          <button class="qty-btn minus">−</button>
+          <span class="qty-val">${line.qty}</span>
+          <button class="qty-btn plus">+</button>
+        </div>
+        <div class="cl-price">${fmt(line.qty * line.priceEach)}</div>
+        <button class="cl-remove">✕</button>
+      </div>
+    `).join('');
+
+    linesEl.querySelectorAll('.cart-line').forEach(lineEl => {
+      const id = lineEl.dataset.id;
+      lineEl.querySelector('.minus').addEventListener('click', () => changeCartQty(id, -1));
+      lineEl.querySelector('.plus').addEventListener('click', () => changeCartQty(id, 1));
+      lineEl.querySelector('.cl-remove').addEventListener('click', () => removeFromCart(id));
+    });
+  }
+
+  const total = cart.reduce((sum, l) => sum + l.qty * l.priceEach, 0);
+  document.getElementById('cartTotal').textContent = fmt(total);
+}
+
+document.getElementById('clearCartBtn').addEventListener('click', () => { cart = []; renderCart(); });
+
+document.querySelectorAll('.pay-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.pay-btn').forEach(b => b.classList.remove('selected'));
+    btn.classList.add('selected');
+    selectedPayment = btn.dataset.method;
+  });
+});
+
+// ---------- CHECKOUT ----------
+document.getElementById('checkoutBtn').addEventListener('click', async () => {
+  const customerName = document.getElementById('customerName').value.trim();
+  try {
+    const sale = await local.createSale(cart, selectedPayment, customerName);
+    await loadItems();
+    renderItemGrid();
+    showReceipt(sale);
+    cart = [];
+    renderCart();
+    document.getElementById('customerName').value = '';
+    showToast('Sale completed');
+    sync.trySync(currentLocationId);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+// ---------- RECEIPT ----------
+function showReceipt(sale) {
+  const date = new Date(sale.timestamp);
+  const dateStr = date.toLocaleDateString('en-NG', { day: '2-digit', month: 'short', year: 'numeric' });
+  const timeStr = date.toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' });
+  const linesHtml = sale.lines.map(l => `
+    <div class="r-line"><span>${escapeHtml(l.name)} x${l.qty}</span><span>${fmt(l.qty * l.priceEach)}</span></div>
+  `).join('');
+
+  document.getElementById('receiptContent').innerHTML = `
+    <div class="r-center"><img src="${LOGO_DATA_URI}" alt="M-Tech" style="width:56px;height:56px;border-radius:50%;margin-bottom:6px;"></div>
+    <div class="r-center"><strong>M-TECH GENERAL MERCHANDISE</strong></div>
+    <div class="r-center" style="font-size:11px;">Farm Centre, Kano · 09026272813</div>
+    <div class="r-center">${dateStr} ${timeStr}</div>
+    <hr>
+    ${sale.customerName ? `<div>Customer: ${escapeHtml(sale.customerName)}</div><hr>` : ''}
+    ${linesHtml}
+    <hr>
+    <div class="r-line r-total"><span>TOTAL</span><span>${fmt(sale.total)}</span></div>
+    <div class="r-line"><span>Payment</span><span>${sale.paymentMethod.toUpperCase()}</span></div>
+  `;
+  document.getElementById('receiptModalOverlay').classList.add('active');
+}
+
+document.getElementById('receiptCloseBtn').addEventListener('click', () => {
+  document.getElementById('receiptModalOverlay').classList.remove('active');
+});
+
+document.getElementById('receiptPrintBtn').addEventListener('click', () => {
+  const content = document.getElementById('receiptContent').innerHTML;
+  const win = window.open('', '_blank');
+  win.document.write(`<html><head><title>Receipt</title>
+    <style>body{font-family:'Courier New',monospace;font-size:13px;padding:16px;width:280px;}
+    .r-center{text-align:center;}.r-line{display:flex;justify-content:space-between;}
+    .r-total{font-weight:700;font-size:15px;}hr{border:none;border-top:1px dashed #999;margin:8px 0;}</style>
+    </head><body>${content}</body></html>`);
+  win.document.close();
+  win.print();
+});
+
+// ---------- INVENTORY ----------
+function renderInventoryTable() {
+  const tbody = document.getElementById('invTableBody');
+  const query = document.getElementById('invSearch').value.trim().toLowerCase();
+  const lowOnly = document.getElementById('lowStockFilterBtn').classList.contains('active-filter');
+
+  let filtered = items.filter(it => {
+    if (query && !(it.name + ' ' + it.brand + ' ' + it.compatibility).toLowerCase().includes(query)) return false;
+    if (lowOnly && it.qty > it.lowStockThreshold) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--gray);padding:30px;">No items found</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(it => {
+    const low = it.qty <= it.lowStockThreshold;
+    const pending = !it.serverId ? '<span class="pending-badge">syncing…</span>' : '';
+    return `
+      <tr data-id="${it.clientId}">
+        <td><strong>${escapeHtml(it.name)}</strong>${pending}${it.brand ? '<br><span style="color:var(--gray);font-size:12px;">' + escapeHtml(it.brand) + (it.compatibility ? ' · ' + escapeHtml(it.compatibility) : '') + '</span>' : ''}</td>
+        <td>${escapeHtml(it.category)}</td>
+        <td>${fmt(it.costPrice)}</td>
+        <td>${fmt(it.sellPrice)}</td>
+        <td><span class="stock-badge ${low ? 'low' : 'ok'}">${it.qty}</span></td>
+        <td class="row-actions">
+          <button class="icon-btn edit-btn">Edit</button>
+          <button class="icon-btn danger del-btn">Delete</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  tbody.querySelectorAll('tr').forEach(row => {
+    const id = row.dataset.id;
+    row.querySelector('.edit-btn').addEventListener('click', () => openItemModal(id));
+    row.querySelector('.del-btn').addEventListener('click', () => handleDeleteItem(id));
+  });
+}
+
+document.getElementById('invSearch').addEventListener('input', renderInventoryTable);
+document.getElementById('lowStockFilterBtn').addEventListener('click', (e) => {
+  e.target.classList.toggle('active-filter');
+  e.target.style.background = e.target.classList.contains('active-filter') ? 'var(--navy)' : '#fff';
+  e.target.style.color = e.target.classList.contains('active-filter') ? '#fff' : 'var(--navy)';
+  renderInventoryTable();
+});
+
+async function handleDeleteItem(clientId) {
+  const item = items.find(i => i.clientId === clientId);
+  if (!confirm(`Delete "${item.name}"? This cannot be undone.`)) return;
+  await local.deleteItemAndQueue(clientId);
+  await loadItems();
+  renderInventoryTable();
+  renderItemGrid();
+  showToast('Item deleted');
+  sync.trySync(currentLocationId);
+}
+
+// ---------- ITEM MODAL ----------
+function openItemModal(clientId = null) {
+  editingItemClientId = clientId;
+  const title = document.getElementById('itemModalTitle');
+  if (clientId) {
+    const item = items.find(i => i.clientId === clientId);
+    title.textContent = 'Edit Item';
+    document.getElementById('f_name').value = item.name;
+    document.getElementById('f_category').value = item.category;
+    document.getElementById('f_brand').value = item.brand;
+    document.getElementById('f_compat').value = item.compatibility;
+    document.getElementById('f_cost').value = item.costPrice;
+    document.getElementById('f_sell').value = item.sellPrice;
+    document.getElementById('f_qty').value = item.qty;
+    document.getElementById('f_threshold').value = item.lowStockThreshold;
+  } else {
+    title.textContent = 'Add Item';
+    ['f_name','f_brand','f_compat','f_cost','f_sell','f_qty'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('f_category').value = 'LCD';
+    document.getElementById('f_threshold').value = 3;
+  }
+  document.getElementById('itemModalOverlay').classList.add('active');
+}
+
+document.getElementById('addItemBtn').addEventListener('click', () => openItemModal(null));
+document.getElementById('itemModalCancel').addEventListener('click', () => {
+  document.getElementById('itemModalOverlay').classList.remove('active');
+});
+
+document.getElementById('itemModalSave').addEventListener('click', async () => {
+  const name = document.getElementById('f_name').value.trim();
+  if (!name) { showToast('Item name is required', true); return; }
+
+  const payload = {
+    name,
+    category: document.getElementById('f_category').value,
+    brand: document.getElementById('f_brand').value.trim(),
+    compatibility: document.getElementById('f_compat').value.trim(),
+    costPrice: document.getElementById('f_cost').value,
+    sellPrice: document.getElementById('f_sell').value,
+    qty: document.getElementById('f_qty').value,
+    lowStockThreshold: document.getElementById('f_threshold').value,
+  };
+
+  try {
+    if (editingItemClientId) {
+      await local.updateItemLocal(editingItemClientId, {
+        ...payload,
+        costPrice: Number(payload.costPrice) || 0,
+        sellPrice: Number(payload.sellPrice) || 0,
+        qty: Number(payload.qty) || 0,
+        lowStockThreshold: Number(payload.lowStockThreshold) || 3,
+      });
+      showToast('Item updated');
+    } else {
+      await local.createItem(payload);
+      showToast('Item added');
+    }
+    await loadItems();
+    renderInventoryTable();
+    renderItemGrid();
+    document.getElementById('itemModalOverlay').classList.remove('active');
+    sync.trySync(currentLocationId);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+// ---------- SALES HISTORY ----------
+async function renderHistoryTable() {
+  const sales = await local.getAllSalesLocal();
+  const query = document.getElementById('historySearch').value.trim().toLowerCase();
+  const filtered = sales.filter(s => !query || (s.customerName || '').toLowerCase().includes(query));
+
+  const tbody = document.getElementById('historyTableBody');
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--gray);padding:30px;">No sales yet</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(s => {
+    const date = new Date(s.timestamp);
+    const dateStr = date.toLocaleDateString('en-NG', { day: '2-digit', month: 'short' }) + ' ' +
+                    date.toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' });
+    const itemSummary = s.lines.map(l => `${l.name} x${l.qty}`).join(', ');
+    const pending = !s.serverId ? '<span class="pending-badge">syncing…</span>' : '';
+    return `
+      <tr data-id="${s.clientId}">
+        <td>${dateStr}${pending}</td>
+        <td>${escapeHtml(s.customerName) || '—'}</td>
+        <td>${s.paymentMethod.toUpperCase()}</td>
+        <td style="max-width:280px;">${escapeHtml(itemSummary)}</td>
+        <td><strong>${fmt(s.total)}</strong></td>
+        <td><button class="icon-btn reprint-btn">Reprint</button></td>
+      </tr>
+    `;
+  }).join('');
+
+  tbody.querySelectorAll('tr').forEach(row => {
+    row.querySelector('.reprint-btn').addEventListener('click', () => {
+      const sale = filtered.find(s => s.clientId === row.dataset.id);
+      showReceipt(sale);
+    });
+  });
+}
+
+document.getElementById('historySearch').addEventListener('input', renderHistoryTable);
+
+// ---------- INIT ----------
+async function init() {
+  await local.openDB();
+  updateOnlineStatus();
+
+  document.getElementById('loginCrest').innerHTML = `<img src="${LOGO_DATA_URI}" alt="M-Tech logo">`;
+  document.getElementById('topbarCrest').innerHTML = `<img src="${LOGO_DATA_URI}" alt="M-Tech logo">`;
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  const savedUser = localStorage.getItem('mtech_user');
+  if (api.isLoggedIn() && savedUser) {
+    currentUser = JSON.parse(savedUser);
+    try {
+      await afterLogin();
+    } catch (err) {
+      // If the token is stale and we're online, force re-login. If offline,
+      // let the user keep working with whatever local data already exists.
+      if (navigator.onLine) {
+        showLogin();
+      } else {
+        currentLocationId = currentUser.locationId || null;
+        updateLocationTitle();
+        showApp();
+        await loadItems();
+        renderItemGrid();
+        renderCart();
+      }
+    }
+  } else {
+    showLogin();
+  }
+}
+
+init();
+</script>
+</body>
+</html>
