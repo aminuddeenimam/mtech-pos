@@ -2,6 +2,7 @@
 import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, int, toast, modal, emptyState, fmtDate, fmtDateTime, debounce, waLink } from '../util.js';
 import { S, productList, qtyOf, get, post, put, del, refresh, branchName, setting } from '../store.js';
+import { openExternal } from '../native.js';
 
 const STATUS = { draft: ['grey', 'draft'], ordered: ['info', 'ordered'], partial: ['warn', 'part received'], received: ['ok', 'received'], cancelled: ['grey', 'cancelled'] };
 
@@ -136,7 +137,7 @@ async function openPO(id, after) {
     foot: `${po.supplier_phone ? `<button class="btn" id="po-wa">${icon('whatsapp')}Send to supplier</button>` : ''}
       ${open ? `<button class="btn danger" id="po-x">Cancel order</button><button class="btn gold" id="po-rcv">${icon('check')}Receive goods</button>` : ''}`,
     onOpen: (m, close) => {
-      const wa = m.querySelector('#po-wa'); if (wa) wa.onclick = () => window.open(waLink(po.supplier_phone, text), '_blank');
+      const wa = m.querySelector('#po-wa'); if (wa) wa.onclick = () => openExternal(waLink(po.supplier_phone, text));
       const x = m.querySelector('#po-x'); if (x) x.onclick = async () => { if (!confirm('Cancel this purchase order?')) return; await put(`/purchase-orders/${po.id}/status`, { status: 'cancelled' }); close(); after && after(); };
       const r = m.querySelector('#po-rcv');
       if (r) r.onclick = async () => {

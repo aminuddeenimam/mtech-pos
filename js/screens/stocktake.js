@@ -4,6 +4,7 @@ import { $, $$, esc, naira, N, int, toast, modal, debounce, emptyState, fmtDateT
 import { S, productList, get, post, put, refresh, branchName } from '../store.js';
 import { scanWithCamera } from './sell.js';
 import { openAI } from './ai.js';
+import { nativePrint } from '../native.js';
 
 export async function render(root) {
   root.innerHTML = `<div class="card"><div class="card-head"><h3>Stock takes at ${esc(branchName(S.branchId))}</h3>
@@ -152,5 +153,5 @@ function printTake(t) {
     <table><thead><tr><th>Product</th><th>Category</th><th class="r">System</th><th class="r">Counted</th><th class="r">Diff</th><th class="r">Value</th></tr></thead><tbody>
     ${diffs.map((l) => `<tr><td>${esc(l.name)}</td><td>${esc(l.category)}</td><td class="r">${l.expected}</td><td class="r">${l.counted_qty}</td><td class="r ${l.diff < 0 ? 'neg' : 'pos'}">${l.diff > 0 ? '+' : ''}${l.diff}</td><td class="r ${l.diff < 0 ? 'neg' : 'pos'}">${naira(l.diff_value)}</td></tr>`).join('') || '<tr><td colspan="6">No differences — everything matches.</td></tr>'}
     </tbody></table><p style="margin-top:24px">Counted by: ____________________ &nbsp;&nbsp; Checked by: ____________________</p>`;
-  window.print(); setTimeout(() => { box.innerHTML = ''; }, 1000);
+  nativePrint();
 }

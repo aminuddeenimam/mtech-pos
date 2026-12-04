@@ -6,6 +6,13 @@ import { printReceipt, printInvoice, receiptText, shareWhatsApp } from '../print
 import { pickCustomer, customerForm } from './customers.js';
 
 const HELD_KEY = 'mtech_held_carts';
+
+// Where else is this product in stock? e.g. "3 at Main Branch, 1 at Store"
+function elsewhere(p) {
+  return S.locations.filter((l) => l.id !== S.branchId && l.active !== false)
+    .map((l) => ({ l, q: qtyOf(p.id, l.id) })).filter((x) => x.q > 0).sort((a, b) => b.q - a.q)
+    .map((x) => `${x.q} at ${x.l.name.replace(/^M-Tech /, '')}`);
+}
 let cart;
 const newCart = () => ({ lines: [], customer: null, priceLevel: 'retail', discount: 0, note: '' });
 
@@ -84,6 +91,7 @@ export async function render(root) {
           <span class="pc-sub ellipsis">${esc(p.brand || p.category)}</span></div>
         <div class="pc-name">${esc(p.name)}</div>
         ${p.compatibility ? `<div class="pc-sub ellipsis">${esc(p.compatibility)}</div>` : ''}
+        ${tracked && qty <= 0 && elsewhere(p).length ? `<div class="tiny ellipsis" style="color:var(--info);font-weight:700">${icon('store').replace('<svg', '<svg style="width:12px;height:12px;vertical-align:-2px"')} ${esc(elsewhere(p).slice(0, 2).join(', '))}</div>` : ''}
         <div class="pc-price">${naira(priceFor(p, cart.priceLevel))}</div>
         ${tracked ? `<span class="pill ${qty <= 0 ? 'bad' : low ? 'warn' : 'ok'} pc-qty">${int(qty)}</span>` : '<span class="pill info pc-qty">service</span>'}
       </button>`;
@@ -116,7 +124,8 @@ export async function render(root) {
   const cartEl = $('#cart', root);
   function addToCart(p, qty = 1) {
     if (p.track_stock !== false && qtyOf(p.id) - qty - (cart.lines.find((l) => l.product.id === p.id)?.qty || 0) < 0) {
-      toast(`Only ${int(qtyOf(p.id))} ${p.name} in stock here`, 'bad');
+      const els = elsewhere(p);
+      toast(`Only ${int(qtyOf(p.id))} ${p.name} here${els.length ? ` — available: ${els.slice(0, 3).join(', ')}` : ''}`, 'bad');
       if (setting('sales').allowNegativeStock === false) return;
     }
     const ex = cart.lines.find((l) => l.product.id === p.id && !l.manualPrice);

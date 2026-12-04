@@ -1,0 +1,38 @@
+{
+  "name": "mtech-pos-desktop",
+  "productName": "M-Tech POS",
+  "version": "2.1.0",
+  "description": "M-Tech POS for Windows",
+  "author": "M-Tech General Merchandise",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.mtech.pos",
+    "productName": "M-Tech POS",
+    "copyright": "M-Tech General Merchandise",
+    "files": ["main.js", "offline.html", "build/icon.png"],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.ico",
+      "artifactName": "MTech-POS-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "M-Tech POS",
+      "runAfterFinish": true
+    }
+  }
+}

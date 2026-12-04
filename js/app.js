@@ -3,6 +3,7 @@ import { icon } from './icons.js';
 import { $, $$, esc, toast, initials, greeting, modal, confirmBox } from './util.js';
 import { S, on, boot, login, logout, isOwner, isManager, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI } from './store.js';
 import { openAI } from './screens/ai.js';
+import { api } from './api.js';
 
 const SCREENS = {
   dashboard: { title: 'Dashboard', icon: 'grid', load: () => import('./screens/dashboard.js') },
@@ -71,14 +72,38 @@ function renderLogin() {
     btn.disabled = true; btn.textContent = 'Signing in…'; err.textContent = '';
     const slow = setTimeout(() => { btn.textContent = 'Waking up the server… (up to a minute)'; }, 5000);
     try {
-      await login($('#lu').value.trim(), $('#lp').value);
+      const pw = $('#lp').value;
+      await login($('#lu').value.trim(), pw);
       renderShell(); go(location.hash.slice(2) || 'dashboard');
       toast(`${greeting()}, ${S.user.name.split(' ')[0]}!`, 'ok');
+      if (pw === 'changeme123') forceNewPassword(pw);
     } catch (ex) {
       err.textContent = ex.message;
       $('.login .card').animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(0)' }], { duration: 300 });
     } finally { clearTimeout(slow); btn.disabled = false; btn.textContent = 'Sign in'; }
   };
+}
+
+// Anyone still on the starting password must choose a new one
+function forceNewPassword(current) {
+  modal({
+    title: 'Choose your own password', dismissable: false,
+    body: `<p class="small muted" style="margin-top:0">You signed in with the starting password. For safety, choose a new one now (at least 6 characters). Don't share it.</p>
+      <div class="col"><label class="field"><span>New password</span><input class="input" type="password" id="fp1" autocomplete="new-password"></label>
+      <label class="field"><span>Repeat new password</span><input class="input" type="password" id="fp2" autocomplete="new-password"></label></div>`,
+    foot: '<button class="btn primary" id="fp-ok">Save new password</button>',
+    onOpen: (m, close) => {
+      m.querySelector('.x').classList.add('hide');
+      m.querySelector('#fp-ok').onclick = async () => {
+        const a = m.querySelector('#fp1').value; const b = m.querySelector('#fp2').value;
+        if (a.length < 6) return toast('At least 6 characters', 'bad');
+        if (a !== b) return toast('The two passwords do not match', 'bad');
+        if (a === current) return toast('Choose a different password', 'bad');
+        try { await api('/auth/change-password', { method: 'POST', body: { currentPassword: current, newPassword: a } }); toast('Password changed', 'ok'); close(); }
+        catch (e) { toast(e.message, 'bad'); }
+      };
+    },
+  });
 }
 
 // ---------- Shell ----------
@@ -219,6 +244,16 @@ export async function go(key) {
     content.innerHTML = `<div class="card">${icon('alert')} Could not open this page: ${esc(e.message)}</div>`;
   }
 }
+
+window.addEventListener('mtech:update', () => {
+  if (document.getElementById('upd-bar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'upd-bar'; bar.className = 'toast'; bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:96;gap:12px';
+  bar.innerHTML = `${icon('sparkles')}<span>A new version of M-Tech POS is ready</span><button class="btn gold sm" id="upd-go">Update now</button>`;
+  bar.querySelector('svg').style.cssText = 'width:18px;height:18px';
+  document.body.appendChild(bar);
+  bar.querySelector('#upd-go').onclick = () => location.reload();
+});
 
 window.addEventListener('hashchange', () => { if (S.user) go(location.hash.slice(2) || 'dashboard'); });
 window.addEventListener('mtech:logout', () => { logout(true).then(renderLogin); toast('Please sign in again', 'bad'); });

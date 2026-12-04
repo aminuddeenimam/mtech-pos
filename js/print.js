@@ -1,6 +1,7 @@
 // Receipts (58/80mm till printer) and A4 invoices / statements in the M-Tech navy & gold wave style
 import { S, setting, branchName } from './store.js';
 import { esc, naira, fmtDate, fmtDateTime, N, waLink } from './util.js';
+import { nativePrint, openExternal, isAndroidApp } from './native.js';
 
 const biz = () => setting('business', { name: 'M-Tech General Merchandise', legalName: 'Muhammad M-Tech Mobile Parts Hub', phone: '' });
 const branchOf = (id) => S.locations.find((l) => l.id === id) || {};
@@ -11,8 +12,9 @@ export function printHTML(html, css) {
   box.innerHTML = `<style>${css}</style>${html}`;
   const imgs = [...box.querySelectorAll('img')];
   Promise.all(imgs.map((i) => (i.complete ? 1 : new Promise((r) => { i.onload = r; i.onerror = r; })))).then(() => {
-    window.print();
-    setTimeout(() => { box.innerHTML = ''; }, 1000);
+    nativePrint();
+    // the Android print service reads the page later, so keep it there until the next print
+    if (!isAndroidApp()) setTimeout(() => { box.innerHTML = ''; }, 1500);
   });
 }
 
@@ -150,7 +152,7 @@ export function outstandingText(data) {
   const inv = data.invoices.map((i) => `• ${i.receipt_no} (${fmtDate(i.timestamp)}): ${naira(i.balance_due)}\n${(i.lines || []).map((l) => `   - ${l.name} × ${l.qty}`).join('\n')}`).join('\n');
   return `*${b.name}*\nHello ${data.customer.name}, here is your outstanding balance:\n\n${inv}\n\n*Total owed: ${naira(data.accountBalance)}*\n\nThank you.`;
 }
-export const shareWhatsApp = (phone, text) => window.open(waLink(phone, text), '_blank');
+export const shareWhatsApp = (phone, text) => openExternal(waLink(phone, text));
 
 // ---------- Stock list (A4, grouped by category, like the QuickBooks inventory report) ----------
 const STOCK_CSS = `

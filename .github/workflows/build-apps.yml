@@ -1,0 +1,78 @@
+# Builds the Android APK and the Windows installer, then publishes them as a GitHub Release.
+# Download links (always the newest):
+#   https://github.com/aminuddeenimam/mtech-pos/releases/latest/download/MTech-POS.apk
+#   https://github.com/aminuddeenimam/mtech-pos/releases/latest/download/MTech-POS-Setup.exe
+name: Build apps
+
+on:
+  push:
+    branches: [main]
+    paths: ['native/**', '.github/workflows/build-apps.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Signing key (from private repository secrets, if set)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/mtech.keystore"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/mtech.keystore" >> "$GITHUB_ENV"
+          fi
+      - name: Build APK
+        working-directory: native/android
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+      - name: Rename
+        run: cp native/android/app/build/outputs/apk/release/app-release.apk MTech-POS.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: MTech-POS.apk }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Build installer
+        working-directory: native/desktop
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund
+          npm pkg set version="2.1.${{ github.run_number }}"
+          npx electron-builder --win --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: native/desktop/dist/MTech-POS-Setup.exe }
+
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apps-v2.1.${{ github.run_number }}
+          name: M-Tech POS apps 2.1.${{ github.run_number }}
+          make_latest: 'true'
+          body: |
+            **Android:** download `MTech-POS.apk` on the phone and open it (allow "install unknown apps" for your browser the first time).
+            **Windows:** download `MTech-POS-Setup.exe`, run it, and use the "M-Tech POS" icon on the desktop.
+            Both open the live POS, so screens and features update automatically.
+          files: |
+            out/MTech-POS.apk
+            out/MTech-POS-Setup.exe

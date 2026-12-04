@@ -2,6 +2,7 @@
 import { icon } from '../icons.js';
 import { $, esc, naira, N, toast, modal, emptyState, fmtDateTime, fmtTime, animateCounts } from '../util.js';
 import { S, isManager, get, post, del, recordExpense, branchName } from '../store.js';
+import { nativePrint } from '../native.js';
 
 const CATS = ['Transport', 'Food', 'Electricity / fuel', 'Rent', 'Salary / wages', 'Repairs', 'Packaging', 'Data / airtime', 'Other'];
 
@@ -124,7 +125,8 @@ function zReport(z) {
         <tr><td>Opening cash</td><td class="num">${naira(s.opening_float)}</td></tr><tr><td><b>Expected cash</b></td><td class="num"><b>${naira(s.expected_cash ?? z.expectedCash)}</b></td></tr>
         ${s.counted_cash != null ? `<tr><td><b>Counted</b></td><td class="num"><b>${naira(s.counted_cash)}</b></td></tr><tr><td><b>Difference</b></td><td class="num"><b class="${Math.abs(N(s.difference)) < 1 ? 'diff-zero' : N(s.difference) < 0 ? 'diff-neg' : 'diff-pos'}">${naira(s.difference)}</b></td></tr>` : ''}
       </tbody></table>`,
-    foot: `<button class="btn" onclick="window.print()">${icon('print')}Print</button><button class="btn primary" data-close>Done</button>`,
-    onOpen: (m) => { document.getElementById('print').innerHTML = `<div style="font:11pt Arial;padding:10mm"><h2>End of day — ${esc(branchName(s.location_id))}</h2>${m.querySelector('.modal-body').innerHTML}</div>`; },
+    foot: `<button class="btn" id="z-pr">${icon('print')}Print</button><button class="btn primary" data-close>Done</button>`,
+    onOpen: (m) => {
+      m.querySelector('#z-pr').onclick = () => nativePrint(); document.getElementById('print').innerHTML = `<div style="font:11pt Arial;padding:10mm"><h2>End of day — ${esc(branchName(s.location_id))}</h2>${m.querySelector('.modal-body').innerHTML}</div>`; },
   });
 }

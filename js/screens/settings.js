@@ -3,9 +3,10 @@ import { icon } from '../icons.js';
 import { $, $$, esc, toast, modal, emptyState, fmtDateTime, N, initials, naira, ago } from '../util.js';
 import { S, isOwner, isManager, get, post, put, refresh, failedOps, retryFailed, discardOp, syncNow, branchName } from '../store.js';
 import { api } from '../api.js';
+import { saveTextFile } from '../native.js';
 
 export async function render(root) {
-  const sections = [['account', 'My account', 'user'], ...(isManager() ? [['staff', 'Staff', 'users']] : []), ...(isOwner() ? [['branches', 'Branches', 'store'], ['business', 'Business & receipt', 'receipt'], ['rules', 'Sales rules', 'shield']] : []),
+  const sections = [['account', 'My account', 'user'], ...(isManager() ? [['staff', 'Staff', 'users']] : []), ...(isOwner() ? [['branches', 'Branches', 'store'], ['business', 'Business & receipt', 'receipt'], ['rules', 'Sales rules', 'shield'], ['backup', 'Backup', 'download']] : []),
     ['sync', 'Sync & offline', 'wifi'], ...(isManager() ? [['log', 'Activity log', 'history']] : [])];
   let sec = 'account';
   root.innerHTML = `<div class="grid" style="grid-template-columns:240px minmax(0,1fr)" id="g">
@@ -13,7 +14,7 @@ export async function render(root) {
     <div class="card" id="sbody"></div></div>`;
   if (window.innerWidth <= 760) $('#g', root).style.gridTemplateColumns = 'minmax(0,1fr)';
   const body = $('#sbody', root);
-  const show = (k) => { sec = k; $$('#snav a', root).forEach((a) => a.classList.toggle('active', a.dataset.s === k)); ({ account, staff, branches, business, rules, sync, log })[k](); };
+  const show = (k) => { sec = k; $$('#snav a', root).forEach((a) => a.classList.toggle('active', a.dataset.s === k)); ({ account, staff, branches, business, rules, sync, log, backup })[k](); };
   $('#snav', root).onclick = (e) => { const a = e.target.closest('a'); if (!a) return; e.preventDefault(); show(a.dataset.s); };
 
   function account() {
@@ -126,6 +127,28 @@ export async function render(root) {
         await api('/settings/sales', { method: 'PUT', body: { value: { ...s, cashierMaxDiscountPct: N($('#r-d', body).value), markupStaffSharePct: N($('#r-m', body).value), loyaltyPointsPer1000: N($('#r-l', body).value), allowNegativeStock: $('#r-n', body).checked, cashierCanReturn: $('#r-r', body).checked } } });
         await refresh(); toast('Saved', 'ok');
       } catch (e) { toast(e.message, 'bad'); }
+    };
+  }
+
+  function backup() {
+    const last = localStorage.getItem('mtech_last_backup');
+    body.innerHTML = `<h3 style="margin-top:0">Backup</h3>
+      <p class="small muted" style="margin-top:-6px">Download one file with everything: branches, staff (without passwords), products, stock in every branch, customers and their debts, all sales, payments, returns, purchase orders, transfers, stock takes, till days and expenses.
+      Keep it on your phone, computer or Google Drive. Do it at least once a week.</p>
+      <div class="due-box ${last ? 'ok' : 'credit'}" style="margin:12px 0">${last ? `Last backup: ${fmtDateTime(last)}` : 'No backup downloaded on this device yet'}</div>
+      <button class="btn primary lg" id="bk">${icon('download')}Download full backup</button>
+      <p class="small muted" id="bk-info"></p>`;
+    $('#bk', body).onclick = async () => {
+      const btn = $('#bk', body); btn.disabled = true; btn.textContent = 'Preparing…';
+      try {
+        const data = await api('/backup', { timeout: 120000 });
+        const d = new Date();
+        saveTextFile(`mtech-pos-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`, JSON.stringify(data), 'application/json');
+        localStorage.setItem('mtech_last_backup', d.toISOString());
+        $('#bk-info', body).textContent = `Saved: ${data.counts.products} products, ${data.counts.customers} customers, ${data.counts.sales_v2} sales, ${data.counts.payments} payments.`;
+        toast('Backup downloaded', 'ok');
+      } catch (e) { toast(e.message, 'bad'); }
+      finally { btn.disabled = false; btn.innerHTML = `${icon('download')}Download full backup`; }
     };
   }
 

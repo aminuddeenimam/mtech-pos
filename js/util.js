@@ -1,5 +1,6 @@
 // Small helpers: DOM, money, dates, toasts, modals, animations
 import { icon } from './icons.js';
+import { saveTextFile } from './native.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -63,6 +64,16 @@ export function toast(msg, type = '') {
 }
 
 // ---------- Modals ----------
+// Open windows, newest last. The phone's back button closes only the top one.
+const MODALS = [];
+let ignorePops = 0; // "back" steps we made ourselves when a window closed normally
+window.addEventListener('popstate', () => {
+  if (ignorePops > 0) { ignorePops--; return; }
+  const top = MODALS[MODALS.length - 1];
+  if (!top || (history.state && history.state.mtechModal === top.histId)) return;
+  if (top.dismissable) top.close();
+  else try { history.pushState({ mtechModal: top.histId }, ''); } catch { /* ignore */ }
+});
 // modal({ title, body (html), foot (html), wide, onOpen(root, close) }) → returns close()
 export function modal({ title, body = '', foot = '', size = '', onOpen, onClose, dismissable = true }) {
   const ov = document.createElement('div');
@@ -71,11 +82,18 @@ export function modal({ title, body = '', foot = '', size = '', onOpen, onClose,
     <div class="modal-head"><h2>${title || ''}</h2><button class="icon-btn x" data-close aria-label="Close">${icon('x')}</button></div>
     <div class="modal-body">${body}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ''}</div>`;
   document.body.appendChild(ov);
+  // Phone back button closes this window instead of leaving the page
+  const histId = 'm' + Math.random().toString(36).slice(2);
+  try { history.pushState({ mtechModal: histId }, ''); } catch { /* ignore */ }
+  const entry = { histId, dismissable, close: (v) => close(v) };
+  MODALS.push(entry);
   let closed = false;
   const close = (val) => {
     if (closed) return; closed = true;
     ov.classList.add('closing');
     setTimeout(() => ov.remove(), 200);
+    const i = MODALS.indexOf(entry); if (i >= 0) MODALS.splice(i, 1);
+    if (history.state && history.state.mtechModal === histId) { ignorePops++; history.back(); }
     document.removeEventListener('keydown', onKey);
     // after the current click handler, so an explicit result (resolve) always wins over 'closed'
     setTimeout(() => onClose && onClose(val), 0);
@@ -162,10 +180,7 @@ export function downloadCSV(filename, rows) {
     const s = String(v ?? '');
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   }).join(',')).join('\n');
-  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = filename; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  saveTextFile(filename, '\ufeff' + csv, 'text/csv');
 }
 
 // Parse CSV text (handles quotes)
