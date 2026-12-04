@@ -1,21 +1,19 @@
 {
   "name": "M-Tech POS",
   "short_name": "M-Tech POS",
-  "description": "Offline point of sale for M-Tech General Merchandise",
-  "start_url": "./index.html",
+  "description": "Point of sale and back office for M-Tech General Merchandise",
+  "start_url": "./index.html#/dashboard",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#f7f4ec",
-  "theme_color": "#0a1f3d",
+  "orientation": "any",
+  "background_color": "#eaf0f7",
+  "theme_color": "#0b1f3a",
   "icons": [
-    {
-      "src": "icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png"
-    },
-    {
-      "src": "icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png"
-    }
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Sell", "url": "./index.html#/sell" },
+    { "name": "Customers & Debts", "url": "./index.html#/customers" }
   ]
 }

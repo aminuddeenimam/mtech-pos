@@ -1,40 +1,36 @@
-// M-Tech POS Service Worker (v2 — sync-aware app shell)
-const CACHE_NAME = 'mtech-pos-v3';
-const ASSETS = [
-  './index.html',
-  './manifest.json',
-  './src/localdb.js',
-  './src/api.js',
-  './src/sync.js',
-  './src/logo.js',
+// M-Tech POS service worker — keeps the app opening without internet.
+// Bump VERSION on every release so phones pick up the new files.
+const VERSION = 'mtech-pos-v2.0.0';
+const SHELL = [
+  './', './index.html', './manifest.json', './css/app.css',
+  './js/app.js', './js/api.js', './js/db.js', './js/store.js', './js/util.js', './js/icons.js', './js/print.js', './js/chart.js',
+  './js/screens/dashboard.js', './js/screens/sell.js', './js/screens/sales.js', './js/screens/customers.js', './js/screens/products.js',
+  './js/screens/purchasing.js', './js/screens/transfers.js', './js/screens/stocktake.js', './js/screens/till.js', './js/screens/reports.js',
+  './js/screens/settings.js', './js/screens/ai.js',
+  './icons/crest.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)));
   self.skipWaiting();
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
-  );
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
-self.addEventListener('fetch', (event) => {
-  // Never intercept calls to the API server — those need real network handling,
-  // not the app-shell cache, and must be allowed to fail naturally when offline.
-  if (event.request.url.includes('mtech-pos-server.onrender.com')) {
-    return;
-  }
-
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        return response;
-      })
-      .catch(() => caches.match(event.request))
+self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.hostname.includes('onrender.com')) return; // never cache the API
+  // App files: network first (fresh after a release), fall back to cache offline. Fonts: cache first.
+  const fontish = url.hostname.includes('fonts.g');
+  e.respondWith(
+    fontish
+      ? caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); return res; }))
+      : fetch(e.request).then((res) => {
+        if (res.ok && url.origin === location.origin) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
+        return res;
+      }).catch(() => caches.match(e.request).then((hit) => hit || caches.match('./index.html')))
   );
 });

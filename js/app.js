@@ -1,0 +1,240 @@
+// App shell: sign-in, sidebar, top bar, routing between screens
+import { icon } from './icons.js';
+import { $, $$, esc, toast, initials, greeting, modal, confirmBox } from './util.js';
+import { S, on, boot, login, logout, isOwner, isManager, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI } from './store.js';
+import { openAI } from './screens/ai.js';
+
+const SCREENS = {
+  dashboard: { title: 'Dashboard', icon: 'grid', load: () => import('./screens/dashboard.js') },
+  sell: { title: 'Sell', icon: 'cart', load: () => import('./screens/sell.js') },
+  sales: { title: 'Sales & Invoices', icon: 'receipt', load: () => import('./screens/sales.js') },
+  customers: { title: 'Customers & Debts', icon: 'users', load: () => import('./screens/customers.js') },
+  products: { title: 'Stock', icon: 'box', load: () => import('./screens/products.js') },
+  purchasing: { title: 'Purchasing', icon: 'truck', manager: true, load: () => import('./screens/purchasing.js') },
+  transfers: { title: 'Transfers', icon: 'swap', manager: true, load: () => import('./screens/transfers.js') },
+  stocktake: { title: 'Stock Take', icon: 'clipboard', manager: true, load: () => import('./screens/stocktake.js') },
+  till: { title: 'Till & Expenses', icon: 'wallet', load: () => import('./screens/till.js') },
+  reports: { title: 'Reports', icon: 'chart', load: () => import('./screens/reports.js') },
+  settings: { title: 'Settings', icon: 'settings', load: () => import('./screens/settings.js') },
+};
+const NAV = [
+  ['dashboard', 'sell', 'sales', 'customers'],
+  ['products', 'purchasing', 'transfers', 'stocktake'],
+  ['till', 'reports', 'settings'],
+];
+const NAV_LABELS = ['Front desk', 'Stock', 'Money'];
+const BOTTOM = ['dashboard', 'sell', 'sales', 'customers', 'more'];
+
+let current = null;
+let cleanup = null;
+
+// ---------- Theme ----------
+export function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem('mtech_theme', t);
+  $$('.theme-toggle').forEach((el) => {
+    el.children[0].classList.toggle('on', t === 'light');
+    el.children[1].classList.toggle('on', t === 'dark');
+  });
+  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#08111f' : '#0b1f3a';
+}
+const themeToggle = () => {
+  const t = document.documentElement.dataset.theme;
+  return `<button class="theme-toggle" id="theme-toggle" title="Light / dark"><span class="${t !== 'dark' ? 'on' : ''}">${icon('sun')}</span><span class="${t === 'dark' ? 'on' : ''}">${icon('moon')}</span></button>`;
+};
+
+// ---------- Sign in ----------
+function renderLogin() {
+  document.body.classList.remove('selling');
+  $('#app').innerHTML = `
+  <div class="login">
+    <div class="card">
+      <div class="crest"><img src="icons/crest.png" alt="M-Tech"></div>
+      <h1>M-Tech POS</h1>
+      <p class="sub">M-Tech General Merchandise</p>
+      <form id="login-form" class="col" autocomplete="on">
+        <label class="field"><span>Username</span><input class="input" id="lu" autocomplete="username" autocapitalize="none" required></label>
+        <label class="field"><span>Password</span><input class="input" id="lp" type="password" autocomplete="current-password" required></label>
+        <div id="login-err" class="small" style="color:var(--bad);min-height:18px"></div>
+        <button class="btn primary lg block" id="login-btn" type="submit">Sign in</button>
+        <div class="row between small muted" style="margin-top:6px">
+          <span class="row" style="gap:6px"><span class="status-dot ${navigator.onLine ? '' : 'off'}"></span>${navigator.onLine ? 'Online' : 'Offline — connect once to sign in'}</span>
+          ${themeToggle()}
+        </div>
+      </form>
+    </div>
+  </div>`;
+  $('#theme-toggle').onclick = (e) => { e.preventDefault(); setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); };
+  $('#login-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('#login-btn'); const err = $('#login-err');
+    btn.disabled = true; btn.textContent = 'Signing in…'; err.textContent = '';
+    const slow = setTimeout(() => { btn.textContent = 'Waking up the server… (up to a minute)'; }, 5000);
+    try {
+      await login($('#lu').value.trim(), $('#lp').value);
+      renderShell(); go(location.hash.slice(2) || 'dashboard');
+      toast(`${greeting()}, ${S.user.name.split(' ')[0]}!`, 'ok');
+    } catch (ex) {
+      err.textContent = ex.message;
+      $('.login .card').animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(0)' }], { duration: 300 });
+    } finally { clearTimeout(slow); btn.disabled = false; btn.textContent = 'Sign in'; }
+  };
+}
+
+// ---------- Shell ----------
+function navLink(key) {
+  const s = SCREENS[key];
+  if (s.manager && !isManager()) return '';
+  return `<a href="#/${key}" data-nav="${key}">${icon(s.icon)}<span>${s.title}</span>${key === 'settings' ? '<i class="badge hide" id="sync-badge"></i>' : ''}</a>`;
+}
+
+function renderShell() {
+  const u = S.user;
+  $('#app').innerHTML = `
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><img src="icons/crest.png" alt=""><div><b>M-Tech POS</b><span>General Merchandise</span></div></div>
+      <nav class="nav">
+        ${NAV.map((g, i) => `<div class="nav-label">${NAV_LABELS[i]}</div>${g.map(navLink).join('')}`).join('<div class="nav-sep"></div>')}
+      </nav>
+      <div class="sidebar-foot">
+        <div class="card tight flat full" style="background:var(--gold-soft);border:0">
+          <div class="row" style="gap:8px"><span class="status-dot" id="net-dot"></span><b class="small" id="net-text">Online</b></div>
+          <div class="tiny muted" id="sync-text" style="margin-top:4px"></div>
+        </div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <div class="grow">
+          <div class="greet">${greeting()}, ${esc(u.name.split(' ')[0])} 👋</div>
+          <h1 id="page-title">Dashboard</h1>
+        </div>
+        <div class="tools">
+          ${isOwner() ? `<select class="input hide-sm" id="branch-sel" style="width:auto;padding:10px 12px;border-radius:14px">${S.locations.filter((l) => l.active !== false).map((l) => `<option value="${l.id}" ${l.id === S.branchId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>` : `<span class="pill gold hide-sm">${icon('store')}${esc((branch() || {}).name || '')}</span>`}
+          <button class="icon-btn" id="sync-btn" title="Sync now">${icon('refresh')}</button>
+          <span class="hide-sm">${themeToggle()}</span>
+          <div class="user-chip" id="user-chip" title="Account">
+            <div class="avatar gold">${esc(initials(u.name))}</div>
+            <div class="hide-sm"><b>${esc(u.name)}</b><span>${u.role[0].toUpperCase() + u.role.slice(1)}</span></div>
+          </div>
+        </div>
+      </header>
+      <section class="content" id="content"></section>
+    </main>
+  </div>
+  <nav class="bottom-nav">
+    ${BOTTOM.map((k) => k === 'more'
+      ? `<a href="#" id="more-btn">${icon('menu')}<span>More</span></a>`
+      : `<a href="#/${k}" data-nav="${k}">${icon(SCREENS[k].icon)}<span>${SCREENS[k].title.split(' ')[0]}</span></a>`).join('')}
+  </nav>
+  <button class="ai-fab ${S.aiEnabled ? '' : 'hide'}" id="ai-fab" title="Ask M-Tech AI">${icon('sparkles')}</button>`;
+
+  $('#theme-toggle').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  $('#sync-btn').onclick = async () => {
+    $('#sync-btn').firstElementChild.animate([{ transform: 'rotate(0)' }, { transform: 'rotate(360deg)' }], { duration: 700 });
+    await syncNow(); toast(S.online ? 'Up to date' : 'Offline — will sync when the internet is back', S.online ? 'ok' : 'bad');
+  };
+  const bs = $('#branch-sel');
+  if (bs) bs.onchange = async () => { await setBranch(bs.value); toast(`Now viewing ${(branch() || {}).name}`); go(current); };
+  $('#user-chip').onclick = accountMenu;
+  $('#more-btn').onclick = (e) => { e.preventDefault(); moreMenu(); };
+  $('#ai-fab').onclick = () => openAI();
+  updateStatus();
+}
+
+function accountMenu() {
+  const u = S.user;
+  modal({
+    title: 'Your account',
+    body: `<div class="row" style="margin-bottom:14px"><div class="avatar gold" style="width:54px;height:54px;font-size:1.2rem">${esc(initials(u.name))}</div>
+      <div><b style="font-size:1.1rem">${esc(u.name)}</b><div class="muted small">${u.role} · ${esc((branch() || {}).name || 'All branches')}</div></div></div>
+      ${isOwner() ? `<label class="field" style="margin-bottom:12px"><span>Branch you are working in</span><select class="input" id="am-branch">${S.locations.filter((l) => l.active !== false).map((l) => `<option value="${l.id}" ${l.id === S.branchId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>` : ''}
+      <div class="row between" style="margin-bottom:12px"><b class="small">Appearance</b>${themeToggle()}</div>`,
+    foot: `<button class="btn" id="am-pass">${icon('key')}Change password</button><button class="btn danger" id="am-out">${icon('logout')}Sign out</button>`,
+    onOpen: (m, close) => {
+      m.querySelector('#theme-toggle').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+      const sel = m.querySelector('#am-branch');
+      if (sel) sel.onchange = async () => { await setBranch(sel.value); close(); renderShell(); go(current); };
+      m.querySelector('#am-pass').onclick = () => { close(); location.hash = '#/settings'; setTimeout(() => window.dispatchEvent(new Event('mtech:change-password')), 300); };
+      m.querySelector('#am-out').onclick = async () => {
+        try { await logout(); } catch (e) {
+          if (!(await confirmBox('Unsent work', `${esc(e.message)} Sign out anyway? Unsent sales will be lost.`, { ok: 'Sign out anyway', danger: true }))) return;
+          await logout(true);
+        }
+        close(); renderLogin();
+      };
+    },
+  });
+}
+
+function moreMenu() {
+  const keys = Object.keys(SCREENS).filter((k) => !BOTTOM.includes(k) && !(SCREENS[k].manager && !isManager()));
+  modal({
+    title: 'More',
+    body: `<div class="grid g2 keep2 stagger">${keys.map((k) => `<a class="card tight row" href="#/${k}" data-close style="text-decoration:none;color:inherit">
+      <span class="avatar">${icon(SCREENS[k].icon)}</span><b class="small">${SCREENS[k].title}</b></a>`).join('')}</div>
+      <div class="row between" style="margin-top:16px"><b class="small">Appearance</b>${themeToggle()}</div>`,
+    onOpen: (m, close) => {
+      m.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => close()));
+      m.querySelector('#theme-toggle').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+      m.querySelectorAll('.avatar svg').forEach((s) => { s.style.width = '20px'; s.style.height = '20px'; });
+    },
+  });
+}
+
+function updateStatus() {
+  const dot = $('#net-dot'); if (!dot) return;
+  const n = pendingCount(); const f = failedOps().length;
+  dot.classList.toggle('off', !S.online);
+  $('#net-text').textContent = S.syncing ? 'Syncing…' : S.online ? 'Online' : 'Offline';
+  $('#sync-text').textContent = n ? `${n} waiting to send${f ? ` · ${f} need attention` : ''}` : S.lastSync ? 'All saved to the cloud' : '';
+  const badge = $('#sync-badge');
+  if (badge) { badge.textContent = f || n; badge.classList.toggle('hide', !n); badge.style.background = f ? 'var(--bad)' : 'var(--warn)'; }
+  $('#sync-btn').classList.toggle('spin', S.syncing);
+  const fab = $('#ai-fab'); if (fab) fab.classList.toggle('hide', !S.aiEnabled);
+}
+
+// ---------- Routing ----------
+export async function go(key) {
+  if (!SCREENS[key] || (SCREENS[key].manager && !isManager())) key = 'dashboard';
+  if (location.hash !== '#/' + key) { history.replaceState(null, '', '#/' + key); }
+  current = key;
+  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === key));
+  $('#page-title').textContent = SCREENS[key].title;
+  document.body.classList.toggle('selling', key === 'sell');
+  if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
+  const content = $('#content');
+  content.innerHTML = '<div class="grid g4 keep2"><div class="skel" style="height:110px"></div><div class="skel" style="height:110px"></div><div class="skel" style="height:110px"></div><div class="skel" style="height:110px"></div></div>';
+  try {
+    const mod = await SCREENS[key].load();
+    if (current !== key) return;
+    content.innerHTML = '';
+    content.scrollTop = 0;
+    const page = document.createElement('div'); page.className = 'page'; content.appendChild(page);
+    if (key === 'sell') { content.style.overflow = 'hidden'; page.style.height = '100%'; } else content.style.overflow = '';
+    cleanup = (await mod.render(page)) || null;
+  } catch (e) {
+    console.error(e);
+    content.innerHTML = `<div class="card">${icon('alert')} Could not open this page: ${esc(e.message)}</div>`;
+  }
+}
+
+window.addEventListener('hashchange', () => { if (S.user) go(location.hash.slice(2) || 'dashboard'); });
+window.addEventListener('mtech:logout', () => { logout(true).then(renderLogin); toast('Please sign in again', 'bad'); });
+on((what) => { if (['sync', 'online', 'data', 'ai'].includes(what)) updateStatus(); if (what === 'auth' && !S.user) renderLogin(); });
+
+// Keyboard shortcuts: F2 = Sell, F3 = search, Ctrl+K = AI
+document.addEventListener('keydown', (e) => {
+  if (!S.user) return;
+  if (e.key === 'F2') { e.preventDefault(); location.hash = '#/sell'; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && S.aiEnabled) { e.preventDefault(); openAI(); }
+});
+
+(async function start() {
+  const signedIn = await boot();
+  if (!signedIn) return renderLogin();
+  renderShell();
+  go(location.hash.slice(2) || 'dashboard');
+  syncNow().then(() => { refreshMe(); checkAI(); });
+})();

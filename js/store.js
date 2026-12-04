@@ -1,0 +1,348 @@
+// App state + offline sync.
+// Reads come from the device copy (IndexedDB). Sales, customers, debt payments and expenses work offline:
+// they are saved on the device, shown at once, and sent to the server in order when the internet is back.
+import { api, getToken, setToken, withLoc } from './api.js';
+import { idb } from './db.js';
+import { uid, N } from './util.js';
+
+const listeners = new Set();
+export const on = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+const emit = (what) => listeners.forEach((fn) => { try { fn(what); } catch (e) { console.error(e); } });
+
+export const S = {
+  user: null,
+  branchId: null,
+  settings: {},
+  locations: [],
+  users: [],
+  products: new Map(),   // id -> product
+  stock: new Map(),      // `${productId}:${locationId}` -> stock row
+  customers: new Map(),  // key -> customer   (key = id or "c:clientId")
+  suppliers: new Map(),
+  sales: new Map(),      // key -> sale
+  outbox: [],
+  online: navigator.onLine,
+  syncing: false,
+  lastSync: null,
+  aiEnabled: false,
+};
+
+const role = () => (S.user ? S.user.role : null);
+export const isOwner = () => role() === 'owner';
+export const isManager = () => role() === 'owner' || role() === 'manager';
+export const branch = () => S.locations.find((l) => l.id === S.branchId) || null;
+export const branchName = (id) => (S.locations.find((l) => l.id === id) || {}).name || '';
+export const userName = (id) => (S.users.find((u) => u.id === id) || {}).name || '';
+export const setting = (k, def = {}) => S.settings[k] || def;
+const keyOf = (row) => (row.id ? row.id : 'c:' + row.client_id);
+
+export function qtyOf(productId, locationId = S.branchId) {
+  const s = S.stock.get(`${productId}:${locationId}`);
+  return s ? N(s.qty) : 0;
+}
+export function stockRow(productId, locationId = S.branchId) {
+  return S.stock.get(`${productId}:${locationId}`) || { qty: 0, reorder_point: 3, reorder_qty: 0, shelf: '' };
+}
+export const productList = () => [...S.products.values()].filter((p) => !p.deleted_at);
+export const customerList = () => [...S.customers.values()].filter((c) => !c.deleted_at);
+export function findCustomer(idOrKey) {
+  if (idOrKey == null) return null;
+  return S.customers.get(idOrKey) || S.customers.get(Number(idOrKey)) || [...S.customers.values()].find((c) => c.client_id === idOrKey) || null;
+}
+export const salesList = () => [...S.sales.values()].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+export const pendingCount = () => S.outbox.length;
+
+// ---------- Start-up ----------
+export async function boot() {
+  const [products, stock, customers, suppliers, sales, locations, users, outbox] = await Promise.all(
+    ['products', 'stock', 'customers', 'suppliers', 'sales', 'locations', 'users', 'outbox'].map((s) => idb.all(s))
+  );
+  products.forEach((p) => S.products.set(p.id, p));
+  stock.forEach((s) => S.stock.set(s.key, s));
+  customers.forEach((c) => S.customers.set(c.key, c));
+  suppliers.forEach((c) => S.suppliers.set(c.key, c));
+  sales.forEach((c) => S.sales.set(c.key, c));
+  S.locations = locations.sort((a, b) => a.id - b.id);
+  S.users = users;
+  S.outbox = outbox;
+  S.user = await idb.get('kv', 'user');
+  S.settings = (await idb.get('kv', 'settings')) || {};
+  S.lastSync = await idb.get('kv', 'lastSync');
+  S.branchId = Number(localStorage.getItem('mtech_branch')) || (S.user && S.user.locationId) || null;
+  if (S.user && !getToken()) S.user = null;
+  window.addEventListener('online', () => { S.online = true; emit('online'); syncNow(); });
+  window.addEventListener('offline', () => { S.online = false; emit('online'); });
+  setInterval(() => syncNow(), 60000);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && syncNow());
+  return !!S.user;
+}
+
+export async function login(username, password) {
+  const data = await api('/auth/login', { method: 'POST', body: { username, password } });
+  const prev = await idb.get('kv', 'user');
+  if (prev && prev.id !== data.user.id) { await idb.wipe(); resetMemory(); }
+  setToken(data.token);
+  S.user = data.user;
+  await idb.put('kv', data.user, 'user');
+  if (data.user.role !== 'owner') S.branchId = data.user.locationId;
+  else if (!S.branchId) S.branchId = null;
+  await pull(true);
+  if (!S.branchId) S.branchId = (S.locations[0] || {}).id || null;
+  localStorage.setItem('mtech_branch', S.branchId || '');
+  checkAI();
+  return data.user;
+}
+
+function resetMemory() {
+  for (const k of ['products', 'stock', 'customers', 'suppliers', 'sales']) S[k].clear();
+  S.outbox = []; S.lastSync = null;
+}
+
+export async function logout(force = false) {
+  if (!force && S.outbox.length) throw new Error(`${S.outbox.length} item(s) are still waiting to be sent. Connect to the internet first.`);
+  setToken(null);
+  S.user = null;
+  await idb.del('kv', 'user');
+  emit('auth');
+}
+
+export async function setBranch(id) {
+  S.branchId = Number(id) || null;
+  localStorage.setItem('mtech_branch', S.branchId || '');
+  emit('branch');
+  // sales are kept per branch on the device
+  try { await pull(true); } catch { /* offline */ }
+}
+
+export async function refreshMe() {
+  try {
+    const { user } = await api('/auth/me');
+    S.user = user; await idb.put('kv', user, 'user');
+  } catch { /* offline or signed out */ }
+}
+
+export async function checkAI() {
+  try { S.aiEnabled = (await api('/ai/status')).enabled; emit('ai'); } catch { /* offline */ }
+}
+
+// ---------- Pull (server → device) ----------
+export async function pull(full = false) {
+  const since = full ? null : S.lastSync;
+  const q = since ? `/sync/pull?since=${encodeURIComponent(since)}` : '/sync/pull';
+  const d = await api(withLoc(q, isOwner() ? S.branchId : null));
+  const tx = [];
+  if (d.full) {
+    // full copy: sales list is per branch, so start clean (keep unsent ones)
+    for (const [k, s] of S.sales) if (!s.pending) S.sales.delete(k);
+    await idb.clear('sales');
+    for (const s of S.sales.values()) tx.push(idb.put('sales', s));
+  }
+  for (const p of d.products) S.products.set(p.id, p);
+  for (const s of d.stock) { const row = { ...s, key: `${s.product_id}:${s.location_id}` }; S.stock.set(row.key, row); }
+  for (const c of d.customers) {
+    const row = { ...c, key: c.id };
+    if (c.client_id) { const tmp = S.customers.get('c:' + c.client_id); if (tmp) { S.customers.delete(tmp.key); tx.push(idb.del('customers', tmp.key)); } }
+    S.customers.set(row.key, row);
+  }
+  for (const c of d.suppliers) S.suppliers.set(c.id, { ...c, key: c.id });
+  for (const s of d.sales) {
+    const tmp = S.sales.get('c:' + s.client_id);
+    if (tmp) { S.sales.delete(tmp.key); tx.push(idb.del('sales', tmp.key)); }
+    S.sales.set(s.id, { ...s, key: s.id });
+  }
+  S.locations = d.locations; S.users = d.users; S.settings = d.settings;
+  S.lastSync = d.serverTime;
+  tx.push(
+    idb.putMany('products', d.products.map((p) => ({ ...p, key: p.id }))),
+    idb.putMany('stock', d.stock.map((s) => ({ ...s, key: `${s.product_id}:${s.location_id}` }))),
+    idb.putMany('customers', d.customers.map((c) => ({ ...c, key: c.id }))),
+    idb.putMany('suppliers', d.suppliers.map((c) => ({ ...c, key: c.id }))),
+    idb.putMany('sales', d.sales.map((s) => ({ ...s, key: s.id }))),
+    idb.clear('locations').then(() => idb.putMany('locations', d.locations.map((l) => ({ ...l, key: l.id })))),
+    idb.clear('users').then(() => idb.putMany('users', d.users.map((u) => ({ ...u, key: u.id })))),
+    idb.put('kv', d.settings, 'settings'),
+    idb.put('kv', d.serverTime, 'lastSync'),
+  );
+  await Promise.all(tx);
+  // Re-apply anything still waiting to be sent so the screen shows it
+  for (const op of S.outbox) applyLocal(op, true);
+  emit('data');
+}
+
+// ---------- Push (device → server) ----------
+async function enqueue(op) {
+  op.createdAt = new Date().toISOString();
+  op.seq = await idb.add('outbox', op);
+  S.outbox.push(op);
+  applyLocal(op);
+  emit('data');
+  syncNow();
+  return op;
+}
+
+// Show the change on this device straight away
+function applyLocal(op, replay = false) {
+  if (op.kind === 'sale') {
+    const b = op.body;
+    if (S.sales.has('c:' + b.clientId) && replay) return;
+    const sale = { key: 'c:' + b.clientId, client_id: b.clientId, pending: true, receipt_no: b.receiptNo, location_id: b.locationId,
+      user_id: S.user.id, cashier_name: S.user.name, customer_id: b.customerId || null, customer_client_id: b.customerClientId || null,
+      customer_name: b.customerName || '', status: b.layaway ? 'layaway' : 'completed', subtotal: op.local.subtotal,
+      discount_total: op.local.discount, total: op.local.total, paid: op.local.paid, balance_due: op.local.balanceDue,
+      change_given: op.local.change, refunded_total: 0, timestamp: b.timestamp, note: b.note || '', price_level: b.priceLevel,
+      lines: b.lines.map((l, i) => ({ id: 'l' + i, product_id: l.productId, name: l.name, qty: l.qty, unit_price: l.unitPrice, discount: l.discount || 0, line_total: N(l.unitPrice) * l.qty - N(l.discount), returned_qty: 0 })),
+      payments: b.payments.map((p) => ({ method: p.method, amount: p.amount, kind: 'sale' })) };
+    S.sales.set(sale.key, sale);
+    if (!replay) {
+      idb.put('sales', sale);
+      for (const l of b.lines) {
+        const p = S.products.get(l.productId);
+        if (!p || p.track_stock === false) continue;
+        const k = `${l.productId}:${b.locationId}`;
+        const row = S.stock.get(k) || { key: k, product_id: l.productId, location_id: b.locationId, qty: 0, reorder_point: 3 };
+        row.qty = N(row.qty) - l.qty; S.stock.set(k, row); idb.put('stock', row);
+      }
+      const c = findCustomer(b.customerId || (b.customerClientId && 'c:' + b.customerClientId));
+      if (c && !b.layaway && op.local.balanceDue > 0) { c.balance = N(c.balance) + op.local.balanceDue; idb.put('customers', c); }
+    }
+  } else if (op.kind === 'customer') {
+    const b = op.body; const key = 'c:' + b.clientId;
+    if (!S.customers.has(key) && ![...S.customers.values()].some((c) => c.client_id === b.clientId)) {
+      const c = { key, client_id: b.clientId, pending: true, name: b.name, phone: b.phone || '', email: b.email || '', address: b.address || '', business_name: b.businessName || '', type: b.type || 'retail', credit_limit: b.creditLimit || 0, discount_pct: b.discountPct || 0, balance: 0, loyalty_points: 0, notes: b.notes || '' };
+      S.customers.set(key, c); idb.put('customers', c);
+    }
+  } else if (op.kind === 'debt' && !replay) {
+    const c = findCustomer(op.ref.customerKey);
+    if (c) { c.balance = N(c.balance) - N(op.body.amount); idb.put('customers', c); }
+  }
+}
+
+let syncing = null;
+export function syncNow() {
+  if (!S.user || !getToken()) return Promise.resolve();
+  if (syncing) return syncing;
+  syncing = (async () => {
+    S.syncing = true; emit('sync');
+    try {
+      await pushAll();
+      await pull(false);
+      S.online = true;
+    } catch (e) {
+      if (e.offline) S.online = false;
+    } finally {
+      S.syncing = false; syncing = null; emit('sync');
+    }
+  })();
+  return syncing;
+}
+
+async function pushAll() {
+  while (S.outbox.length) {
+    const op = S.outbox[0];
+    if (op.failed) { // keep failed ones for review, move on
+      const next = S.outbox.findIndex((o) => !o.failed);
+      if (next < 0) return;
+      const [x] = S.outbox.splice(next, 1); S.outbox.unshift(x);
+      continue;
+    }
+    let path = op.path;
+    if (op.ref && op.ref.customerClientId) {
+      const c = [...S.customers.values()].find((x) => x.client_id === op.ref.customerClientId && x.id);
+      if (!c) { // the customer has not reached the server yet; send queued customers first
+        const idx = S.outbox.findIndex((o) => o.kind === 'customer' && o.body.clientId === op.ref.customerClientId);
+        if (idx > 0) { const [x] = S.outbox.splice(idx, 1); S.outbox.unshift(x); continue; }
+        await pull(false); // maybe it arrived from another device
+        const again = [...S.customers.values()].find((x) => x.client_id === op.ref.customerClientId && x.id);
+        if (!again) { await markFailed(op, 'Customer missing on server'); continue; }
+      }
+      const cust = [...S.customers.values()].find((x) => x.client_id === op.ref.customerClientId && x.id);
+      path = path.replace('{customerId}', cust.id);
+    }
+    try {
+      await api(path, { method: op.method, body: op.body });
+    } catch (e) {
+      if (e.offline || e.status >= 500 || e.status === 401) throw e;
+      await markFailed(op, e.message);
+      continue;
+    }
+    await idb.del('outbox', op.seq);
+    S.outbox.shift();
+    emit('data');
+  }
+}
+
+async function markFailed(op, message) {
+  op.failed = true; op.error = message;
+  await idb.put('outbox', op);
+  const i = S.outbox.indexOf(op); if (i >= 0) { S.outbox.splice(i, 1); S.outbox.push(op); }
+  emit('data');
+}
+export const failedOps = () => S.outbox.filter((o) => o.failed);
+export async function retryFailed(op) { op.failed = false; op.error = null; await idb.put('outbox', op); syncNow(); }
+export async function discardOp(op) {
+  await idb.del('outbox', op.seq);
+  S.outbox = S.outbox.filter((o) => o !== op);
+  if (op.kind === 'sale') { S.sales.delete('c:' + op.body.clientId); await idb.del('sales', 'c:' + op.body.clientId); }
+  emit('data');
+}
+
+// ---------- Actions that work offline ----------
+export function makeReceiptNo(clientId) {
+  const d = new Date();
+  const ymd = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  return `R-${ymd}-${clientId.replace(/[^a-z0-9]/gi, '').slice(-5).toUpperCase()}`;
+}
+
+// draft: { lines:[{product, qty, unitPrice, discount}], discount, payments:[{method, amount, reference}], customer, priceLevel, note, layaway }
+export async function recordSale(draft) {
+  const clientId = uid('s');
+  const c = draft.customer;
+  const subtotal = draft.lines.reduce((a, l) => a + N(l.unitPrice) * l.qty, 0);
+  const lineDisc = draft.lines.reduce((a, l) => a + N(l.discount), 0);
+  const discount = lineDisc + N(draft.discount);
+  const total = Math.max(0, subtotal - discount);
+  const tendered = draft.payments.reduce((a, p) => a + N(p.amount), 0);
+  const change = Math.max(0, tendered - total);
+  const paid = Math.min(tendered, total);
+  const body = {
+    clientId, receiptNo: makeReceiptNo(clientId), locationId: S.branchId, timestamp: new Date().toISOString(),
+    customerId: c && c.id ? c.id : undefined, customerClientId: c && !c.id ? c.client_id : undefined,
+    customerName: c ? c.name : (draft.walkInName || ''), customerPhone: c ? c.phone : (draft.walkInPhone || ''),
+    priceLevel: draft.priceLevel, note: draft.note || '', discount: N(draft.discount), layaway: !!draft.layaway,
+    lines: draft.lines.map((l) => ({ productId: l.product.id, name: l.product.name, qty: l.qty, unitPrice: N(l.unitPrice), discount: N(l.discount), listPrice: N(l.listPrice) })),
+    payments: draft.payments.filter((p) => N(p.amount) > 0).map((p) => ({ method: p.method, amount: N(p.amount), reference: p.reference || '' })),
+  };
+  const op = await enqueue({ kind: 'sale', method: 'POST', path: '/sales', body, local: { subtotal, discount, total, paid, balanceDue: total - paid, change } });
+  return S.sales.get('c:' + clientId) || { ...body, ...op.local };
+}
+
+export async function addCustomer(data) {
+  const clientId = uid('c');
+  const body = { clientId, locationId: S.branchId, ...data };
+  await enqueue({ kind: 'customer', method: 'POST', path: withLoc('/customers', S.branchId), body });
+  return S.customers.get('c:' + clientId);
+}
+
+export async function recordDebtPayment(customer, { amount, method, reference, note, saleIds }) {
+  const body = { clientId: uid('p'), amount: N(amount), method, reference, note, saleIds, locationId: S.branchId, timestamp: new Date().toISOString() };
+  const ref = { customerKey: customer.key };
+  let path;
+  if (customer.id) path = withLoc(`/customers/${customer.id}/payments`, S.branchId);
+  else { path = withLoc('/customers/{customerId}/payments', S.branchId); ref.customerClientId = customer.client_id; }
+  await enqueue({ kind: 'debt', method: 'POST', path, body, ref });
+}
+
+export async function recordExpense(data) {
+  await enqueue({ kind: 'expense', method: 'POST', path: withLoc('/expenses', S.branchId), body: { clientId: uid('e'), locationId: S.branchId, timestamp: new Date().toISOString(), ...data } });
+}
+
+// Online-only calls with the current branch attached
+export const get = (path) => api(withLoc(path, isOwner() ? S.branchId : null));
+export const post = (path, body = {}) => api(withLoc(path, isOwner() ? S.branchId : null), { method: 'POST', body: { locationId: S.branchId, ...body } });
+export const put = (path, body = {}) => api(withLoc(path, isOwner() ? S.branchId : null), { method: 'PUT', body: { locationId: S.branchId, ...body } });
+export const del = (path) => api(withLoc(path, isOwner() ? S.branchId : null), { method: 'DELETE' });
+// Owner viewing "all branches" in reports
+export const getAll = (path) => api(path);
+
+// After an online change to products/stock/customers, refresh the device copy
+export async function refresh() { try { await syncNow(); } catch { /* offline */ } }
