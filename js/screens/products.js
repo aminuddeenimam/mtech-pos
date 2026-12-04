@@ -3,6 +3,7 @@ import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, int, toast, modal, debounce, emptyState, fmtDateTime, downloadCSV, parseCSV, colorFor, initials, animateCounts, compact } from '../util.js';
 import { S, on, productList, qtyOf, stockRow, isManager, post, put, del, get, refresh, branchName } from '../store.js';
 import { scanWithCamera } from './sell.js';
+import { printStockList } from '../print.js';
 
 const REASON = { opening: 'Opening stock', sale: 'Sold', void: 'Sale cancelled', return: 'Returned', receive: 'Received (PO)', transfer_out: 'Sent to branch', transfer_in: 'Received from branch', count: 'Stock take', damage: 'Damaged / lost', correction: 'Correction', restock: 'Restocked' };
 
@@ -17,6 +18,7 @@ export async function render(root) {
         <label class="search grow" style="min-width:200px">${icon('search')}<input id="q" placeholder="Search or scan…"></label>
         <button class="icon-btn" id="cam" title="Scan">${icon('scan')}</button>
         ${isManager() ? `<button class="btn" id="imp">${icon('upload')}Import</button>` : ''}
+        <button class="btn" id="pdf">${icon('print')}Print / PDF</button>
         <button class="btn hide-sm" id="exp">${icon('download')}Export</button>
         ${isManager() ? `<button class="btn primary" id="add">${icon('plus')}New product</button>` : ''}
       </div>
@@ -77,6 +79,7 @@ export async function render(root) {
   $('#exp', root).onclick = () => downloadCSV('mtech-stock.csv', [['Name', 'Category', 'Brand', 'Compatibility', 'Barcode', 'SKU', ...(isManager() ? ['Cost price'] : []), 'Owner price', 'Wholesale price', 'Qty', 'Reorder point'],
     ...productList().map((p) => [p.name, p.category, p.brand, p.compatibility, p.barcode, p.sku, ...(isManager() ? [N(p.cost_price)] : []), N(p.retail_price), N(p.wholesale_price), qtyOf(p.id), N(stockRow(p.id).reorder_point)])]);
   if (isManager()) { $('#add', root).onclick = () => productForm(); $('#imp', root).onclick = importDialog; }
+  $('#pdf', root).onclick = () => printDialog(cat);
   kpis(); rows();
   const off = on((w) => { if (w === 'data' || w === 'branch') { kpis(); rows(); } });
   return () => off();
@@ -277,6 +280,36 @@ function importDialog() {
           await refresh(); close();
           toast(`Imported: ${created} new, ${updated} updated${errors.length ? `, ${errors.length} skipped` : ''}`, 'ok');
         } catch (e) { toast(e.message, 'bad'); btn.disabled = false; btn.textContent = 'Import'; }
+      };
+    },
+  });
+}
+
+// ---------- Print / save as PDF ----------
+function printDialog(currentCat) {
+  const cats = [...new Set(productList().map((p) => p.category))].sort();
+  modal({
+    title: 'Print stock list',
+    body: `<p class="small muted" style="margin-top:0">Grouped by category with quantity, price and value. In the print window choose <b>Save as PDF</b> to keep a PDF.</p>
+      <div class="form-grid">
+        <label class="field"><span>Branch</span><select class="input" id="sp-b">${S.locations.map((l) => `<option value="${l.id}" ${l.id === S.branchId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>Category</span><select class="input" id="sp-c"><option value="">All categories</option>${cats.map((c) => `<option ${c === currentCat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+        <label class="field"><span>Which items</span><select class="input" id="sp-w"><option value="instock">In stock only</option><option value="all">All items (including 0)</option><option value="low">Low or out of stock (to reorder)</option></select></label>
+        <label class="field"><span>Title</span><input class="input" id="sp-t" value="Closing stock"></label>
+        ${isManager() ? '<label class="check full"><input type="checkbox" id="sp-cost"> Show cost prices and cost value</label>' : ''}
+      </div>`,
+    foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="sp-ok">${icon('print')}Print / Save PDF</button>`,
+    onOpen: (m, close) => {
+      m.querySelector('#sp-ok').onclick = () => {
+        const loc = Number(m.querySelector('#sp-b').value); const c = m.querySelector('#sp-c').value; const w = m.querySelector('#sp-w').value;
+        const rows = productList().filter((p) => p.active !== false && p.track_stock !== false && (!c || p.category === c)).map((p) => {
+          const qty = qtyOf(p.id, loc); const rp = N(stockRow(p.id, loc).reorder_point);
+          return { name: p.name, category: p.category, brand: p.brand, qty, price: N(p.retail_price), cost: N(p.cost_price), low: qty <= rp };
+        }).filter((r) => (w === 'all' ? true : w === 'low' ? r.low : r.qty > 0));
+        if (!rows.length) return toast('No products match', 'bad');
+        const costEl = m.querySelector('#sp-cost');
+        close();
+        printStockList(rows, { branch: branchName(loc) + (c ? ' · ' + c : ''), showCost: !!(costEl && costEl.checked), title: m.querySelector('#sp-t').value || 'Stock list' });
       };
     },
   });

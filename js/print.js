@@ -6,7 +6,7 @@ const biz = () => setting('business', { name: 'M-Tech General Merchandise', lega
 const branchOf = (id) => S.locations.find((l) => l.id === id) || {};
 const METHOD = { cash: 'Cash', transfer: 'Transfer', pos: 'POS', other: 'Other' };
 
-function printHTML(html, css) {
+export function printHTML(html, css) {
   const box = document.getElementById('print');
   box.innerHTML = `<style>${css}</style>${html}`;
   const imgs = [...box.querySelectorAll('img')];
@@ -151,3 +151,55 @@ export function outstandingText(data) {
   return `*${b.name}*\nHello ${data.customer.name}, here is your outstanding balance:\n\n${inv}\n\n*Total owed: ${naira(data.accountBalance)}*\n\nThank you.`;
 }
 export const shareWhatsApp = (phone, text) => window.open(waLink(phone, text), '_blank');
+
+// ---------- Stock list (A4, grouped by category, like the QuickBooks inventory report) ----------
+const STOCK_CSS = `
+@page { size: A4; margin: 12mm 12mm 14mm; }
+#print .sr { font: 8.8pt/1.25 'Plus Jakarta Sans', Arial, sans-serif; color: #0f1d33; }
+#print .sr .hd { display: flex; align-items: center; gap: 4mm; border-bottom: .8mm solid #c9a23f; padding-bottom: 3mm; margin-bottom: 4mm; }
+#print .sr .hd img { width: 15mm; height: 15mm; }
+#print .sr .hd h1 { margin: 0; font-size: 15pt; color: #0b1f3a; } #print .sr .hd .sub { font-size: 9pt; color: #44546e; }
+#print .sr .hd .right { margin-left: auto; text-align: right; font-size: 9pt; }
+#print .sr .sum { display: flex; gap: 4mm; margin-bottom: 4mm; }
+#print .sr .sum div { flex: 1; background: #f4f1e6; border-radius: 2mm; padding: 2mm 3mm; } #print .sr .sum b { display: block; font-size: 12pt; color: #0b1f3a; }
+#print .sr table { width: 100%; border-collapse: collapse; }
+#print .sr th { background: #0b1f3a; color: #fff; text-align: left; padding: 1.6mm 2mm; font-size: 8pt; letter-spacing: .3pt; }
+#print .sr td { padding: .55mm 2mm; border-bottom: .2mm solid #e3e8f0; line-height: 1.2; } #print .sr .r { text-align: right; white-space: nowrap; }
+#print .sr tr.cat td { background: #e9eef5; font-weight: 800; color: #0b1f3a; padding-top: 2mm; border-bottom: 0; }
+#print .sr tr.ct td { font-weight: 800; border-top: .4mm solid #0b1f3a; border-bottom: 0; padding-bottom: 3mm; }
+#print .sr tr.gt td { font-weight: 800; font-size: 11pt; background: #0b1f3a; color: #fff; }
+#print .sr thead { display: table-header-group; } #print .sr tr { page-break-inside: avoid; }
+#print .sr .low { color: #c27c0e; font-weight: 700; } #print .sr .neg { color: #d23f3f; font-weight: 700; }`;
+
+// rows: [{ name, category, brand, qty, price, cost }]; opts: { branch, showCost, title }
+export function printStockList(rows, { branch = '', showCost = false, title = 'Stock list' } = {}) {
+  const b = biz();
+  const groups = {};
+  rows.forEach((r) => { (groups[r.category || 'Uncategorized'] = groups[r.category || 'Uncategorized'] || []).push(r); });
+  const cats = Object.keys(groups).sort();
+  let tQty = 0; let tVal = 0; let tCost = 0;
+  const cols = showCost ? 6 : 4;
+  const body = cats.map((c) => {
+    const list = groups[c].sort((a, b2) => a.name.localeCompare(b2.name));
+    let q = 0; let v = 0; let cv = 0;
+    const lines = list.map((r) => {
+      const val = N(r.qty) * N(r.price); const cval = N(r.qty) * N(r.cost);
+      q += N(r.qty); v += val; cv += cval;
+      return `<tr><td>${esc(r.name)}${r.brand ? ` <span style="color:#7b8aa3">· ${esc(r.brand)}</span>` : ''}</td>
+        <td class="r ${N(r.qty) < 0 ? 'neg' : r.low ? 'low' : ''}">${N(r.qty).toLocaleString('en-NG')}</td><td class="r">${naira(r.price)}</td><td class="r">${naira(val)}</td>
+        ${showCost ? `<td class="r">${naira(r.cost)}</td><td class="r">${naira(cval)}</td>` : ''}</tr>`;
+    }).join('');
+    tQty += q; tVal += v; tCost += cv;
+    return `<tr class="cat"><td colspan="${cols}">${esc(c)} <span style="font-weight:600;color:#44546e">(${list.length} items)</span></td></tr>${lines}
+      <tr class="ct"><td>Total ${esc(c)}</td><td class="r">${q.toLocaleString('en-NG')}</td><td></td><td class="r">${naira(v)}</td>${showCost ? `<td></td><td class="r">${naira(cv)}</td>` : ''}</tr>`;
+  }).join('');
+  const now = new Date();
+  printHTML(`<div class="sr">
+    <div class="hd"><img src="icons/crest.png" alt=""><div><h1>${esc(title)}</h1><div class="sub">${esc(b.name)} · ${esc(branch)}</div></div>
+      <div class="right">As of ${fmtDateTime(now)}<br>${rows.length} products</div></div>
+    <div class="sum"><div>Products<b>${rows.length.toLocaleString('en-NG')}</b></div><div>Pieces on hand<b>${tQty.toLocaleString('en-NG')}</b></div>
+      <div>Value at selling price<b>${naira(tVal)}</b></div>${showCost ? `<div>Value at cost<b>${naira(tCost)}</b></div>` : ''}</div>
+    <table><thead><tr><th>Product</th><th class="r">On hand</th><th class="r">Selling price</th><th class="r">Value</th>${showCost ? '<th class="r">Cost</th><th class="r">Cost value</th>' : ''}</tr></thead>
+    <tbody>${body}<tr class="gt"><td>GRAND TOTAL</td><td class="r">${tQty.toLocaleString('en-NG')}</td><td></td><td class="r">${naira(tVal)}</td>${showCost ? `<td></td><td class="r">${naira(tCost)}</td>` : ''}</tr></tbody></table>
+  </div>`, STOCK_CSS);
+}
