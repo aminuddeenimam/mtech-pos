@@ -1,8 +1,9 @@
 // REPORTS — overview, mark-up, debtors, stock value, staff, slow sellers
 import { icon } from '../icons.js';
-import { $, $$, esc, naira, N, int, compact, emptyState, fmtDate, isoDate, dayStart, monthStart, animateCounts, downloadCSV } from '../util.js';
+import { $, $$, esc, naira, N, int, compact, emptyState, fmtDate, fmtDateTime, isoDate, dayStart, monthStart, animateCounts, downloadCSV, toast } from '../util.js';
 import { S, isManager, isOwner, get, getAll, setting } from '../store.js';
-import { areaChart, barChart } from '../chart.js';
+import { areaChart, barChart, donutChart, PIE_COLORS } from '../chart.js';
+import { printReport } from '../print.js';
 import { openCustomer } from './customers.js';
 
 const PRESETS = [['today', 'Today'], ['7', '7 days'], ['30', '30 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['year', 'This year']];
@@ -18,7 +19,7 @@ export async function render(root) {
     if (preset === 'lastmonth') return [monthStart(-1), monthStart()];
     const y = new Date(); return [new Date(y.getFullYear(), 0, 1), now];
   };
-  const tabs = [['overview', 'Overview'], ...(isManager() ? [['markup', 'Mark-up'], ['staff', 'Staff']] : []), ['debtors', 'Debtors'], ['stock', 'Stock value'], ...(isManager() ? [['slow', 'Slow sellers']] : [])];
+  const tabs = [['overview', 'Overview'], ...(isOwner() ? [['branches', 'Branches']] : []), ...(isManager() ? [['money', 'Money received']] : []), ['buyers', 'Who buys'], ...(isManager() ? [['markup', 'Mark-up'], ['staff', 'Staff']] : []), ['debtors', 'Debtors'], ['stock', 'Stock value'], ...(isManager() ? [['received', 'Stock received'], ['slow', 'Slow sellers']] : [])];
   root.innerHTML = `<div class="row wrap between" style="margin-bottom:14px">
       <div class="tabs" id="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="row wrap"><div class="tabs" id="pre">${PRESETS.map(([k, l]) => `<button data-p="${k}" class="${k === preset ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -31,17 +32,157 @@ export async function render(root) {
   async function draw() {
     body.innerHTML = '<div class="grid g4 keep2"><div class="skel" style="height:110px"></div><div class="skel" style="height:110px"></div><div class="skel" style="height:110px"></div><div class="skel" style="height:110px"></div></div>';
     try {
-      if (tab === 'overview') await overview(); else if (tab === 'markup') await markup(); else if (tab === 'staff') await staff();
+      if (tab === 'overview') await overview(); else if (tab === 'branches') await branchCards(); else if (tab === 'money') await moneyReceived(); else if (tab === 'buyers') await buyers(); else if (tab === 'received') await stockReceived();
+      else if (tab === 'markup') await markup(); else if (tab === 'staff') await staff();
       else if (tab === 'debtors') await debtors(); else if (tab === 'stock') await stock(); else await slow();
     } catch (e) { body.innerHTML = emptyState('wifiOff', 'Reports need internet', e.message); }
+  }
+
+  const periodText = () => { const [f, t] = range(); return `${fmtDate(f)} – ${fmtDate(new Date(t.getTime() - 1000))}`; };
+  const scopeText = () => (scope === 'all' ? 'All branches' : (S.locations.find((l) => l.id === S.branchId) || {}).name || '');
+  const printBtn = (id, label = 'Print / PDF') => `<button class="btn sm" id="${id}">${icon('print')}${label}</button>`;
+  let group = 'day';
+
+  // ---- One card per branch ----
+  async function branchCards() {
+    const r = await getAll(`/reports/branches?${q()}`);
+    const row = (l, v, c = '') => `<div class="row between small" style="padding:5px 0;border-bottom:1px solid var(--line)"><span class="muted">${l}</span><b class="num" style="${c}">${v}</b></div>`;
+    body.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:12px">${printBtn('pr-br')}</div>
+      <div class="grid g3 stagger">${r.branches.map((b) => `<div class="card">
+        <div class="row" style="margin-bottom:10px"><div class="ico i-navy" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:#fff">${icon('store').replace('<svg', '<svg style="width:20px;height:20px"')}</div><div><b>${esc(b.name)}</b><div class="tiny muted">${b.sales} sales</div></div></div>
+        <div class="val num" style="font-size:1.6rem;font-weight:800">${compact(N(b.revenue))}</div><div class="tiny muted" style="margin-bottom:8px">sales at owner's price</div>
+        ${row('Profit', naira(b.profit), 'color:var(--ok)')}${row('Money received', naira(b.received))}${row('Expenses', (N(b.expenses) ? '−' : '') + naira(b.expenses), 'color:var(--bad)')}
+        ${row('Boss requests', (N(b.boss) ? '−' : '') + naira(b.boss), 'color:var(--bad)')}${row('Paid to boss', naira(b.paid_to_boss), 'color:var(--info)')}${row('Left at branch', naira(b.left))}
+        ${row('Customers owe', naira(b.debts), N(b.debts) ? 'color:var(--bad)' : '')}${row('Stock value', `${compact(N(b.stock_value))} · ${int(b.units)} pcs`)}
+      </div>`).join('')}</div>
+      <div class="grid g2" style="margin-top:16px"><div class="card"><div class="card-head"><h3>Sales by branch</h3></div><div id="bc1"></div></div><div class="card"><div class="card-head"><h3>Paid to boss by branch</h3></div><div id="bc2"></div></div></div>`;
+    donutChart($('#bc1', body), r.branches.map((b) => ({ label: b.name, value: N(b.revenue) })), { center: 'Sales' });
+    donutChart($('#bc2', body), r.branches.map((b) => ({ label: b.name, value: N(b.paid_to_boss) })), { center: 'Paid to boss' });
+    $('#pr-br', body).onclick = () => printReport({ title: 'Branches', sub: `All branches · ${periodText()}`, html: `<table><thead><tr><th>Branch</th><th class="r">Sales</th><th class="r">Sales value</th><th class="r">Profit</th><th class="r">Received</th><th class="r">Expenses</th><th class="r">Boss req.</th><th class="r">Paid to boss</th><th class="r">Left</th><th class="r">Owed</th><th class="r">Stock value</th></tr></thead><tbody>
+      ${r.branches.map((b) => `<tr><td>${esc(b.name)}</td><td class="r">${b.sales}</td><td class="r">${naira(b.revenue)}</td><td class="r">${naira(b.profit)}</td><td class="r">${naira(b.received)}</td><td class="r">${naira(b.expenses)}</td><td class="r">${naira(b.boss)}</td><td class="r">${naira(b.paid_to_boss)}</td><td class="r">${naira(b.left)}</td><td class="r">${naira(b.debts)}</td><td class="r">${naira(b.stock_value)}</td></tr>`).join('')}</tbody></table>` });
+  }
+
+  // ---- Money received: every payment in, incl. part payments of debts ----
+  async function moneyReceived() {
+    const r = await fetchR(`/reports/money-received?${q()}&group=${group}`); const t = r.totals;
+    const label = (p) => group === 'year' ? p.slice(0, 4) : group === 'month' ? new Date(p).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : group === 'week' ? 'Week of ' + fmtDate(p) : fmtDate(p);
+    body.innerHTML = `<div class="row wrap between" style="margin-bottom:12px"><div class="tabs" id="grp">${[['day', 'Per day'], ['week', 'Per week'], ['month', 'Per month'], ['year', 'Per year']].map(([k, l]) => `<button data-g="${k}" class="${k === group ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="row">${printBtn('pr-money')}<button class="btn sm" id="ex-money">${icon('download')}Export</button></div></div>
+      <div class="grid g4 keep2 stagger">
+        ${tile('coins', 'i-green', 'Total money received', t.net, 'compact', `${t.payments} payments`)}
+        ${tile('cart', 'i-navy', 'Paid at the time of sale', t.atSale + t.deposits, 'compact', t.deposits ? `incl. ${naira(t.deposits)} layaway deposits` : '')}
+        ${tile('clock', 'i-gold', 'Debt part-payments received', t.debtPayments, 'compact', 'customers paying what they owed')}
+        ${tile('wallet', 'i-violet', 'Left after money out', t.left, 'compact', `expenses ${naira(t.expenses)} · boss ${naira(t.boss)} · paid to boss ${naira(t.paidToBoss)}`)}
+      </div>
+      <div class="grid" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);margin-top:16px" id="m2">
+        <div class="card"><div class="card-head"><h3>Money received ${group === 'day' ? 'per day' : 'per ' + group}</h3></div><div id="mc"></div></div>
+        <div class="card"><div class="card-head"><h3>How it was paid</h3></div><div id="mp"></div></div></div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><h3>By period</h3></div><div class="table-wrap"><table class="t responsive"><thead><tr><th>Period</th><th class="num">At sale</th><th class="num">Debt payments</th><th class="num hide-sm">Cash</th><th class="num hide-sm">Transfer</th><th class="num hide-sm">POS</th><th class="num hide-sm">Refunds</th><th class="num">Total received</th><th class="num hide-sm">Expenses</th><th class="num hide-sm">Boss req.</th><th class="num hide-sm">Paid to boss</th><th class="num">Left</th></tr></thead><tbody>
+        ${r.periods.map((p) => `<tr><td><b>${label(p.period)}</b></td><td class="num">${naira(N(p.at_sale) + N(p.deposits))}</td><td class="num">${naira(p.debt_payments)}</td><td class="num hide-sm">${naira(p.cash)}</td><td class="num hide-sm">${naira(p.transfer)}</td><td class="num hide-sm">${naira(p.pos)}</td><td class="num hide-sm diff-neg">${N(p.refunds) ? naira(p.refunds) : ''}</td><td class="num"><b>${naira(p.net)}</b></td>
+          <td class="num hide-sm diff-neg">${p.expenses ? naira(p.expenses) : ''}</td><td class="num hide-sm diff-neg">${p.boss ? naira(p.boss) : ''}</td><td class="num hide-sm" style="color:var(--info)">${p.paid_to_boss ? naira(p.paid_to_boss) : ''}</td><td class="num"><b>${naira(p.left)}</b></td></tr>`).join('') || '<tr><td colspan="12" class="muted small">No money received in this period</td></tr>'}
+        ${r.periods.length ? `<tr><td><b>Total</b></td><td class="num"><b>${naira(t.atSale + t.deposits)}</b></td><td class="num"><b>${naira(t.debtPayments)}</b></td><td class="num hide-sm"><b>${naira(t.cash)}</b></td><td class="num hide-sm"><b>${naira(t.transfer)}</b></td><td class="num hide-sm"><b>${naira(t.pos)}</b></td><td class="num hide-sm"><b>${naira(t.refunds)}</b></td><td class="num"><b>${naira(t.net)}</b></td>
+          <td class="num hide-sm"><b>${naira(t.expenses)}</b></td><td class="num hide-sm"><b>${naira(t.boss)}</b></td><td class="num hide-sm"><b>${naira(t.paidToBoss)}</b></td><td class="num"><b>${naira(t.left)}</b></td></tr>` : ''}</tbody></table></div></div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><h3>Money received from each customer</h3></div><div class="table-wrap"><table class="t responsive"><thead><tr><th>Customer</th><th class="num">Paid at sale</th><th class="num">Debt payments</th><th class="num">Total received</th><th class="num hide-sm">Still owes</th><th class="hide-sm">Last paid</th></tr></thead><tbody>
+        ${r.customers.map((c) => `<tr ${c.customer_id ? `class="click" data-id="${c.customer_id}"` : ''}><td><b>${esc(c.name)}</b><div class="tiny muted">${c.payments} payment${c.payments === 1 ? '' : 's'}${c.phone ? ' · ' + esc(c.phone) : ''}</div></td><td class="num">${naira(c.paid_at_sale)}</td><td class="num">${N(c.debt_payments) ? naira(c.debt_payments) : '—'}</td><td class="num"><b>${naira(c.total)}</b></td><td class="num hide-sm" style="color:${N(c.balance) > 0 ? 'var(--bad)' : 'var(--ink-3)'}">${c.customer_id ? naira(c.balance) : ''}</td><td class="hide-sm small">${fmtDate(c.last_payment)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted small">No payments</td></tr>'}</tbody></table></div></div>`;
+    if (window.innerWidth <= 980) $('#m2', body).style.gridTemplateColumns = 'minmax(0,1fr)';
+    animateCounts(body);
+    barChart($('#mc', body), r.periods.slice(-14).map((p) => ({ label: group === 'day' ? fmtDate(p.period, { year: false }) : label(p.period).replace('Week of ', ''), value: N(p.net), color: 'var(--ok)' })));
+    donutChart($('#mp', body), [['Cash', t.cash], ['Transfer', t.transfer], ['POS', t.pos], ['Other', t.other]].map(([l, v], i) => ({ label: l, value: v, color: ['#16865a', '#2a6fdb', '#c9a23f', '#7c5cff'][i] })), { center: 'Received' });
+    $('#grp', body).onclick = (e) => { const b = e.target.closest('button'); if (!b) return; group = b.dataset.g; draw(); };
+    body.querySelectorAll('tr[data-id]').forEach((tr) => { tr.onclick = () => openCustomer([...S.customers.values()].find((c) => c.id === Number(tr.dataset.id))); });
+    $('#ex-money', body).onclick = () => downloadCSV(`money-received-${group}.csv`, [['Period', 'At sale', 'Debt payments', 'Cash', 'Transfer', 'POS', 'Refunds', 'Total'], ...r.periods.map((p) => [label(p.period), N(p.at_sale) + N(p.deposits), N(p.debt_payments), N(p.cash), N(p.transfer), N(p.pos), N(p.refunds), N(p.net)]),
+      [], ['Customer', 'Paid at sale', 'Debt payments', 'Total received', 'Still owes'], ...r.customers.map((c) => [c.name, N(c.paid_at_sale), N(c.debt_payments), N(c.total), N(c.balance)])]);
+    $('#pr-money', body).onclick = () => printReport({ title: 'Money received', sub: `${scopeText()} · ${periodText()}`, html: `
+      <div class="sum"><div>Total received<b>${naira(t.net)}</b></div><div>Paid to boss<b>${naira(t.paidToBoss)}</b></div><div>Left<b>${naira(t.left)}</b></div><div>At sale<b>${naira(t.atSale + t.deposits)}</b></div><div>Debt part-payments<b>${naira(t.debtPayments)}</b></div><div>Cash / Transfer / POS<b>${compact(t.cash)} / ${compact(t.transfer)} / ${compact(t.pos)}</b></div></div>
+      <h2>${group === 'day' ? 'Per day' : 'Per ' + group}</h2><table><thead><tr><th>Period</th><th class="r">At sale</th><th class="r">Debt payments</th><th class="r">Cash</th><th class="r">Transfer</th><th class="r">POS</th><th class="r">Refunds</th><th class="r">Received</th><th class="r">Expenses</th><th class="r">Boss req.</th><th class="r">Paid to boss</th><th class="r">Left</th></tr></thead><tbody>
+      ${r.periods.map((p) => `<tr><td>${label(p.period)}</td><td class="r">${naira(N(p.at_sale) + N(p.deposits))}</td><td class="r">${naira(p.debt_payments)}</td><td class="r">${naira(p.cash)}</td><td class="r">${naira(p.transfer)}</td><td class="r">${naira(p.pos)}</td><td class="r">${naira(p.refunds)}</td><td class="r"><b>${naira(p.net)}</b></td><td class="r">${naira(p.expenses)}</td><td class="r">${naira(p.boss)}</td><td class="r">${naira(p.paid_to_boss)}</td><td class="r"><b>${naira(p.left)}</b></td></tr>`).join('')}
+      <tr class="gt"><td>TOTAL</td><td class="r">${naira(t.atSale + t.deposits)}</td><td class="r">${naira(t.debtPayments)}</td><td class="r">${naira(t.cash)}</td><td class="r">${naira(t.transfer)}</td><td class="r">${naira(t.pos)}</td><td class="r">${naira(t.refunds)}</td><td class="r">${naira(t.net)}</td><td class="r">${naira(t.expenses)}</td><td class="r">${naira(t.boss)}</td><td class="r">${naira(t.paidToBoss)}</td><td class="r">${naira(t.left)}</td></tr></tbody></table>
+      <h2>From each customer</h2><table><thead><tr><th>Customer</th><th class="r">Payments</th><th class="r">Paid at sale</th><th class="r">Debt payments</th><th class="r">Total received</th><th class="r">Still owes</th></tr></thead><tbody>
+      ${r.customers.map((c) => `<tr><td>${esc(c.name)}</td><td class="r">${c.payments}</td><td class="r">${naira(c.paid_at_sale)}</td><td class="r">${naira(c.debt_payments)}</td><td class="r"><b>${naira(c.total)}</b></td><td class="r">${c.customer_id ? naira(c.balance) : ''}</td></tr>`).join('')}</tbody></table>
+      <div class="sign"><span>Prepared by: ____________________</span><span>Checked by: ____________________</span></div>` });
+  }
+
+  // ---- Who buys: pie charts ----
+  async function buyers() {
+    const r = await fetchR(`/reports/customers?${q()}`);
+    const names = { walkin: 'Walk-in (individual)', retail: 'Retail customers', wholesale: 'Wholesale customers' };
+    const seg = r.segments.map((s, i) => ({ label: names[s.segment] || s.segment, value: N(s.revenue), color: ['#163a6b', '#c9a23f', '#16865a'][['walkin', 'retail', 'wholesale'].indexOf(s.segment)] || PIE_COLORS[i] }));
+    const top = r.top.slice(0, 7); const rest = r.top.slice(7).reduce((a, c) => a + N(c.revenue), 0);
+    const walk = N((r.segments.find((s) => s.segment === 'walkin') || {}).revenue);
+    body.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:12px">${printBtn('pr-buy')}</div>
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3>Sales by type of customer</h3></div><div id="p1"></div>
+          <div class="grid g3 keep2" style="margin-top:12px">${r.segments.map((s) => `<div class="card tight flat" style="background:var(--input)"><div class="tiny muted bold">${names[s.segment] || s.segment}</div><b class="num">${s.sales} sales</b>${s.segment !== 'walkin' ? `<div class="tiny muted">${s.customers} customers</div>` : ''}</div>`).join('')}</div></div>
+        <div class="card"><div class="card-head"><h3>Who buys the most</h3></div><div id="p2"></div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><h3>Top customers</h3></div><div class="table-wrap"><table class="t responsive"><thead><tr><th>#</th><th>Customer</th><th class="num">Bought</th><th class="num hide-sm">Paid at sale</th><th class="num hide-sm">Credit given</th><th class="num hide-sm">Debt paid</th><th class="num">Owes now</th></tr></thead><tbody>
+        ${r.top.map((c, i) => `<tr class="click" data-id="${c.id}"><td>${i + 1}</td><td><b>${esc(c.name)}</b><div class="tiny muted">${c.type} · ${c.sales} sales</div></td><td class="num"><b>${naira(c.revenue)}</b></td><td class="num hide-sm">${naira(c.paid_at_sale)}</td><td class="num hide-sm">${naira(c.credit_given)}</td><td class="num hide-sm">${naira(c.debt_payments)}</td><td class="num" style="color:${N(c.balance) > 0 ? 'var(--bad)' : 'var(--ink-3)'}">${naira(c.balance)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted small">No named customers bought in this period</td></tr>'}</tbody></table></div></div>`;
+    donutChart($('#p1', body), seg, { center: 'Sales' });
+    donutChart($('#p2', body), [...top.map((c) => ({ label: c.name, value: N(c.revenue) })), ...(rest ? [{ label: 'Other customers', value: rest }] : []), ...(walk ? [{ label: 'Walk-in', value: walk, color: '#9aa6b8' }] : [])], { center: 'Sales' });
+    body.querySelectorAll('tr[data-id]').forEach((tr) => { tr.onclick = () => openCustomer([...S.customers.values()].find((c) => c.id === Number(tr.dataset.id))); });
+    $('#pr-buy', body).onclick = () => printReport({ title: 'Who buys', sub: `${scopeText()} · ${periodText()}`, html: `
+      <h2>By type of customer</h2><table><thead><tr><th>Type</th><th class="r">Sales</th><th class="r">Customers</th><th class="r">Amount</th></tr></thead><tbody>
+      ${r.segments.map((s) => `<tr><td>${names[s.segment] || s.segment}</td><td class="r">${s.sales}</td><td class="r">${s.segment === 'walkin' ? '—' : s.customers}</td><td class="r"><b>${naira(s.revenue)}</b></td></tr>`).join('')}</tbody></table>
+      <h2>Top customers</h2><table><thead><tr><th>#</th><th>Customer</th><th>Type</th><th class="r">Sales</th><th class="r">Bought</th><th class="r">Paid at sale</th><th class="r">Credit given</th><th class="r">Debt paid</th><th class="r">Owes now</th></tr></thead><tbody>
+      ${r.top.map((c, i) => `<tr><td>${i + 1}</td><td>${esc(c.name)}</td><td>${c.type}</td><td class="r">${c.sales}</td><td class="r"><b>${naira(c.revenue)}</b></td><td class="r">${naira(c.paid_at_sale)}</td><td class="r">${naira(c.credit_given)}</td><td class="r">${naira(c.debt_payments)}</td><td class="r">${naira(c.balance)}</td></tr>`).join('')}</tbody></table>` });
+  }
+
+  // ---- Stock received from other branches and suppliers ----
+  async function stockReceived() {
+    const r = await get(`/reports/stock-received?${q()}`);
+    const branchName = (S.locations.find((l) => l.id === S.branchId) || {}).name || '';
+    body.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:12px">${printBtn('pr-rcv')}</div>
+      <div class="grid g3 keep2 stagger">
+        ${tile('swap', 'i-navy', 'From other branches', r.byBranch.reduce((a, b) => a + b.units, 0), '', `${r.transfers.length} transfers · ${naira(r.byBranch.reduce((a, b) => a + b.value, 0))}`)}
+        ${tile('truck', 'i-gold', 'From suppliers', r.suppliers.reduce((a, s) => a + s.units, 0), '', `${r.suppliers.reduce((a, s) => a + s.orders, 0)} purchase orders`)}
+        ${tile('plus', 'i-green', 'Restocked by hand', r.restock.units, '', `${r.restock.times} times`)}
+      </div>
+      <div class="grid g2" style="margin-top:16px">
+        <div class="card"><div class="card-head"><h3>Where the stock came from</h3></div><div id="sp"></div></div>
+        <div class="card"><div class="card-head"><h3>By branch</h3></div><div class="list">${r.byBranch.map((b) => `<div class="li"><div class="avatar">${icon('store').replace('<svg', '<svg style="width:18px;height:18px"')}</div><div class="grow"><b class="small">${esc(b.from)}</b><div class="tiny muted">${b.transfers} transfer${b.transfers === 1 ? '' : 's'} · worth ${naira(b.value)}</div></div><b class="num">${int(b.units)} pcs</b></div>`).join('') || emptyState('swap', 'Nothing received from other branches')}</div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><h3>Transfers received at ${esc(branchName)}</h3></div>
+        ${r.transfers.map((t) => `<div class="card tight flat" style="background:var(--input);margin-bottom:10px"><div class="row wrap"><b>${esc(t.transfer_no)}</b><span class="pill grey">from ${esc(t.from_name)}</span><span class="small muted">${fmtDateTime(t.received_at)}${t.received_by ? ' · received by ' + esc(t.received_by) : ''}</span><span class="grow"></span><b>${int(t.units)} pcs · ${naira(t.value)}</b></div>
+          <div class="small" style="margin-top:6px">${(t.lines || []).map((l) => `${esc(l.name)} <span class="muted">× ${l.qty}</span>`).join(' · ')}</div></div>`).join('') || emptyState('swap', 'No transfers received in this period')}</div>`;
+    animateCounts(body);
+    donutChart($('#sp', body), [...r.byBranch.map((b) => ({ label: b.from, value: b.units })), ...r.suppliers.map((s) => ({ label: 'Supplier: ' + s.supplier, value: s.units })), ...(r.restock.units ? [{ label: 'Restocked by hand', value: r.restock.units }] : [])], { fmt: (v) => `${int(v)} pcs`, center: 'Pieces' });
+    $('#pr-rcv', body).onclick = () => printReport({ title: 'Stock received', sub: `${branchName} · ${periodText()}`, html: `
+      <div class="sum"><div>From other branches<b>${int(r.byBranch.reduce((a, b) => a + b.units, 0))} pcs</b></div><div>From suppliers<b>${int(r.suppliers.reduce((a, s) => a + s.units, 0))} pcs</b></div><div>Restocked by hand<b>${int(r.restock.units)} pcs</b></div></div>
+      <h2>By branch</h2><table><thead><tr><th>From</th><th class="r">Transfers</th><th class="r">Pieces</th><th class="r">Value</th></tr></thead><tbody>${r.byBranch.map((b) => `<tr><td>${esc(b.from)}</td><td class="r">${b.transfers}</td><td class="r">${int(b.units)}</td><td class="r">${naira(b.value)}</td></tr>`).join('') || '<tr><td colspan="4">None</td></tr>'}</tbody></table>
+      <h2>Transfers</h2><table><thead><tr><th>Transfer</th><th>From</th><th>Received</th><th>Items</th><th class="r">Pieces</th><th class="r">Value</th></tr></thead><tbody>
+      ${r.transfers.map((t) => `<tr><td>${esc(t.transfer_no)}</td><td>${esc(t.from_name)}</td><td>${fmtDate(t.received_at)}</td><td>${(t.lines || []).map((l) => `${esc(l.name)} × ${l.qty}`).join(', ')}</td><td class="r">${int(t.units)}</td><td class="r">${naira(t.value)}</td></tr>`).join('') || '<tr><td colspan="6">None</td></tr>'}</tbody></table>
+      ${r.suppliers.length ? `<h2>From suppliers</h2><table><thead><tr><th>Supplier</th><th class="r">Orders</th><th class="r">Pieces</th><th class="r">Cost</th></tr></thead><tbody>${r.suppliers.map((s) => `<tr><td>${esc(s.supplier)}</td><td class="r">${s.orders}</td><td class="r">${int(s.units)}</td><td class="r">${naira(s.cost)}</td></tr>`).join('')}</tbody></table>` : ''}
+      <div class="sign"><span>Received by: ____________________</span><span>Checked by: ____________________</span></div>` });
+  }
+
+  // ---- Printable sales report: every sale, paid and on credit ----
+  async function printSales() {
+    const [f, t] = range();
+    const qs = `/sales?from=${encodeURIComponent(f.toISOString())}&to=${encodeURIComponent(t.toISOString())}&limit=1000`;
+    let list;
+    try { list = (await (scope === 'all' ? getAll(qs) : get(qs))).sales; } catch (e) { return toast(e.message, 'bad'); }
+    const done = list.filter((s) => s.status === 'completed' || s.status === 'layaway');
+    const sum = (k) => done.reduce((a, s) => a + N(s[k]), 0);
+    const credit = done.filter((s) => N(s.balance_due) > 0);
+    const rows = (l) => l.map((s) => `<tr><td>${esc(s.receipt_no)}</td><td>${fmtDateTime(s.timestamp)}</td><td>${esc(s.customer_name || 'Walk-in')}</td><td>${esc(s.cashier_name || '')}</td><td>${esc((s.methods || '').replace(/,/g, ', ') || (N(s.balance_due) ? 'credit' : ''))}</td>
+      <td class="r">${naira(s.total)}</td><td class="r">${naira(N(s.total) - N(s.balance_due) - N(s.refunded_total))}</td><td class="r ${N(s.balance_due) ? 'neg' : ''}">${N(s.balance_due) ? naira(s.balance_due) : '—'}</td></tr>`).join('');
+    printReport({ title: 'Sales report', sub: `${scopeText()} · ${periodText()}`, html: `
+      <div class="sum"><div>Sales<b>${done.length}</b></div><div>Total sold<b>${naira(sum('total'))}</b></div><div>Paid<b>${naira(sum('total') - sum('balance_due') - sum('refunded_total'))}</b></div>
+        <div>Not paid yet (credit)<b>${naira(sum('balance_due'))}</b></div><div>Returned<b>${naira(sum('refunded_total'))}</b></div></div>
+      <h2>All sales</h2><table><thead><tr><th>Receipt</th><th>Date</th><th>Customer</th><th>Staff</th><th>Paid by</th><th class="r">Total</th><th class="r">Paid</th><th class="r">Owing</th></tr></thead><tbody>${rows(done)}
+        <tr class="gt"><td colspan="5">TOTAL (${done.length} sales)</td><td class="r">${naira(sum('total'))}</td><td class="r">${naira(sum('total') - sum('balance_due') - sum('refunded_total'))}</td><td class="r">${naira(sum('balance_due'))}</td></tr></tbody></table>
+      ${credit.length ? `<h2>Sales not paid immediately (still owing)</h2><table><thead><tr><th>Receipt</th><th>Date</th><th>Customer</th><th>Staff</th><th>Paid by</th><th class="r">Total</th><th class="r">Paid</th><th class="r">Owing</th></tr></thead><tbody>${rows(credit)}
+        <tr class="gt"><td colspan="7">TOTAL OWING</td><td class="r">${naira(credit.reduce((a, s) => a + N(s.balance_due), 0))}</td></tr></tbody></table>` : ''}
+      ${list.length >= 1000 ? '<p class="muted">Only the first 1,000 sales are shown — choose a shorter period.</p>' : ''}
+      <div class="sign"><span>Prepared by: ____________________</span><span>Checked by: ____________________</span></div>` });
   }
 
   async function overview() {
     const r = await fetchR(`/reports/summary?${q()}`); const t = r.totals; const m = isManager();
     const pays = {}; r.moneyIn.forEach((p) => { if (p.kind !== 'refund') pays[p.method] = (pays[p.method] || 0) + N(p.total); });
-    body.innerHTML = `<div class="grid g4 keep2 stagger">
+    body.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:12px"><span class="small muted">${t.atOwnerPrice ? `Figures at the owner's price · CEO share of mark-up <b>${naira(t.ceoShare)}</b>` : ''}</span>${printBtn('pr-sales', 'Print sales report')}</div><div class="grid g4 keep2 stagger">
       ${tile('trending', 'i-navy', 'Net sales', t.netSales, 'compact', `${t.salesCount} sales · avg ${naira(t.averageSale)}`)}
-      ${m ? tile('coins', 'i-green', 'Gross profit', t.grossProfit, 'compact', N(t.netSales) && !N(t.cost) ? '<span style="color:var(--warn)">Cost prices missing — profit not real yet</span>' : `${t.marginPct}% margin · cost ${compact(t.cost)}`) : tile('box', 'i-green', 'Sales count', t.salesCount, '', '')}
+      ${t.atOwnerPrice ? '' : ''}${m ? tile('coins', 'i-green', 'Gross profit', t.grossProfit, 'compact', N(t.netSales) && !N(t.cost) ? '<span style="color:var(--warn)">Cost prices missing — profit not real yet</span>' : `${t.marginPct}% margin · cost ${compact(t.cost)}`) : tile('box', 'i-green', 'Sales count', t.salesCount, '', '')}
       ${m ? tile('wallet', 'i-orange', 'Expenses', t.expenses, 'compact', `Net profit <b>${naira(t.netProfit)}</b>`) : tile('percent', 'i-orange', 'Discounts', t.discounts, 'compact', '')}
       ${tile('clock', 'i-red', 'Credit given', t.creditGiven, 'compact', `Refunds ${naira(t.refunds)} · ${t.voids} cancelled`)}
     </div>
@@ -59,21 +200,32 @@ export async function render(root) {
     areaChart($('#c1', body), r.byDay.map((d) => ({ label: fmtDate(d.day, { year: false }), value: N(d.revenue) })));
     barChart($('#c2', body), [['cash', 'Cash', '#16865a'], ['transfer', 'Transfer', '#2a6fdb'], ['pos', 'POS', '#c9a23f'], ['other', 'Other', '#7c5cff']].map(([k, l, c]) => ({ label: l, value: pays[k] || 0, color: c })));
     barChart($('#c3', body), r.byCategory.slice(0, 8).map((c) => ({ label: c.category, value: c.revenue, color: 'var(--gold)' })));
+    $('#pr-sales', body).onclick = printSales;
     $('#exp-top', body).onclick = () => downloadCSV('best-sellers.csv', [['Product', 'Qty', 'Revenue', ...(m ? ['Profit'] : [])], ...r.topProducts.map((p) => [p.name, p.qty, N(p.revenue), ...(m ? [N(p.profit)] : [])])]);
   }
 
   async function markup() {
-    const r = await fetchR(`/reports/markup?${q()}`); const t = r.totals;
-    body.innerHTML = `<p class="small muted" style="margin-top:0">Mark-up = selling above the owner's price. Under-selling = selling below it. Staff share is ${r.staffSharePct}% of mark-up (change it in Settings → Sales rules).</p>
+    const r = await fetchR(`/reports/markup?${q()}`);
+    if (r.ownerView) {
+      body.innerHTML = `<p class="small muted" style="margin-top:0">Mark-up is managed by each branch. You see only the CEO's share: <b>${r.ceoSharePct}%</b> of each branch's mark-up${r.ceoSharePct ? '' : ' (set it in Settings → Sales rules)'}.</p>
+        <div class="grid g3 keep2 stagger">${tile('coins', 'i-gold', 'CEO share of mark-up', r.ceoShare, 'compact', `${r.ceoSharePct}% of branch mark-up`)}</div>
+        <div class="grid g2" style="margin-top:16px"><div class="card"><div class="card-head"><h3>CEO share by branch</h3></div><div class="list">${r.branches.map((b) => `<div class="li"><div class="grow"><b class="small">${esc(b.name)}</b></div><b class="num">${naira(b.ceo_share)}</b></div>`).join('') || emptyState('tag', 'Nothing yet')}</div></div>
+        <div class="card"><div class="card-head"><h3>CEO share by day</h3></div><div id="mk"></div></div></div>`;
+      animateCounts(body);
+      areaChart($('#mk', body), r.byDay.map((d) => ({ label: fmtDate(d.day, { year: false }), value: N(d.ceo_share) })), { color: 'var(--gold)' });
+      return;
+    }
+    const t = r.totals;
+    body.innerHTML = `<p class="small muted" style="margin-top:0">Mark-up = selling above the owner's price. It belongs to this branch; <b>${r.ceoSharePct}%</b> of it is the CEO's share. Under-selling = selling below the owner's price.</p>
     <div class="grid g4 keep2 stagger">
       ${tile('trending', 'i-gold', 'Mark-up earned', t.markup_up, 'compact', `${t.lines_above} sales lines above owner's price`)}
       ${tile('alert', 'i-red', 'Sold below owner price', -N(t.markup_down), 'compact', `${t.lines_below} lines`)}
       ${tile('coins', 'i-green', 'Net mark-up', t.markup_net, 'compact', `Over wholesale: ${naira(t.over_wholesale)}`)}
-      ${tile('users', 'i-violet', 'Staff share', t.staff_share_total, 'compact', `${r.staffSharePct}% of mark-up`)}
+      ${tile('users', 'i-violet', 'CEO share', t.ceo_share, 'compact', `${r.ceoSharePct}% · branch keeps ${naira(t.branch_keeps)}`)}
     </div>
     <div class="grid g2" style="margin-top:16px">
-      <div class="card"><div class="card-head"><h3>Mark-up by staff</h3></div><div class="table-wrap"><table class="t"><thead><tr><th>Staff</th><th class="num">Above</th><th class="num">Below</th><th class="num">Net</th><th class="num">Their share</th></tr></thead><tbody>
-        ${r.staff.map((s) => `<tr><td><b>${esc(s.name)}</b></td><td class="num diff-pos">${naira(s.markup_up)}</td><td class="num diff-neg">${naira(s.markup_down)}</td><td class="num"><b>${naira(s.markup_net)}</b></td><td class="num">${naira(s.staff_share)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted small">No sales in this period</td></tr>'}</tbody></table></div></div>
+      <div class="card"><div class="card-head"><h3>Mark-up by staff</h3></div><div class="table-wrap"><table class="t"><thead><tr><th>Staff</th><th class="num">Above</th><th class="num">Below</th><th class="num">Net</th><th class="num">CEO share</th></tr></thead><tbody>
+        ${r.staff.map((s) => `<tr><td><b>${esc(s.name)}</b></td><td class="num diff-pos">${naira(s.markup_up)}</td><td class="num diff-neg">${naira(s.markup_down)}</td><td class="num"><b>${naira(s.markup_net)}</b></td><td class="num">${naira(s.ceo_share)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted small">No sales in this period</td></tr>'}</tbody></table></div></div>
       <div class="card"><div class="card-head"><h3>Mark-up by day</h3></div><div id="mk"></div></div>
     </div>
     <div class="grid g2" style="margin-top:16px">
@@ -93,15 +245,22 @@ export async function render(root) {
   }
 
   async function debtors() {
-    const r = await get('/reports/debtors');
+    const r = await (isOwner() && scope === 'all' ? getAll('/reports/debtors') : get('/reports/debtors'));
     const labels = { d0_30: '0–30 days', d31_60: '31–60 days', d61_90: '61–90 days', d90_plus: 'Over 90 days' };
-    body.innerHTML = `<div class="grid g4 keep2 stagger">${r.aging.map((a, i) => tile('clock', ['i-green', 'i-gold', 'i-orange', 'i-red'][i], labels[a.bucket], a.total, 'compact', i === 3 ? 'oldest — chase these first' : '')).join('')}</div>
+    const branchCardsHtml = r.byBranch && r.byBranch.length > 1 ? `<div class="grid g3 keep2 stagger" style="margin-bottom:16px">${r.byBranch.map((b) => `<div class="card tight stat"><div class="lbl">${esc(b.name)}</div><div class="val num" style="font-size:1.3rem;color:${N(b.owed) ? 'var(--bad)' : 'var(--ink-3)'}">${naira(b.owed)}</div><div class="tiny muted">${b.customers} customers · ${b.invoices} unpaid invoices</div></div>`).join('')}</div>` : '';
+    body.innerHTML = `${branchCardsHtml}<div class="row" style="justify-content:space-between;margin-bottom:12px"><span class="small muted">${r.locationId ? 'Debts from sales at ' + esc((S.locations.find((l) => l.id === r.locationId) || {}).name || 'this branch') : 'All branches (full account balances)'}</span>${printBtn('pr-debt')}</div>
+      <div class="grid g4 keep2 stagger">${r.aging.map((a, i) => tile('clock', ['i-green', 'i-gold', 'i-orange', 'i-red'][i], labels[a.bucket], a.total, 'compact', i === 3 ? 'oldest — chase these first' : '')).join('')}</div>
       <div class="card" style="margin-top:16px"><div class="card-head"><h3>Who owes ${naira(r.total)}</h3><button class="link" id="exp-d">Export</button></div>
       <div class="table-wrap"><table class="t responsive"><thead><tr><th>Customer</th><th class="num">Owes</th><th class="num hide-sm">0–30</th><th class="num hide-sm">31–60</th><th class="num hide-sm">61–90</th><th class="num hide-sm">90+</th><th class="hide-sm">Last paid</th></tr></thead><tbody>
       ${r.debtors.map((d) => `<tr class="click" data-id="${d.id}"><td><b>${esc(d.name)}</b><div class="tiny muted">${esc(d.phone || '')}</div></td><td class="num"><b style="color:var(--bad)">${naira(d.balance)}</b></td>
         ${['d0_30', 'd31_60', 'd61_90', 'd90_plus'].map((k) => `<td class="num hide-sm">${N(d[k]) ? naira(d[k]) : '—'}</td>`).join('')}<td class="hide-sm small">${d.last_payment ? fmtDate(d.last_payment) : 'never'}</td></tr>`).join('') || `<tr><td colspan="7">${emptyState('check', 'Nobody owes you')}</td></tr>`}</tbody></table></div></div>`;
     animateCounts(body);
     body.querySelector('tbody').onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) openCustomer([...S.customers.values()].find((c) => c.id === Number(tr.dataset.id))); };
+    $('#pr-debt', body).onclick = () => printReport({ title: 'Customer debts', sub: `${r.locationId ? (S.locations.find((l) => l.id === r.locationId) || {}).name : 'All branches'} · as of ${fmtDate(new Date())}`, html: `
+      ${r.byBranch && r.byBranch.length > 1 ? `<h2>By branch</h2><table><thead><tr><th>Branch</th><th class="r">Customers</th><th class="r">Unpaid invoices</th><th class="r">Owed</th></tr></thead><tbody>${r.byBranch.map((b) => `<tr><td>${esc(b.name)}</td><td class="r">${b.customers}</td><td class="r">${b.invoices}</td><td class="r"><b>${naira(b.owed)}</b></td></tr>`).join('')}</tbody></table>` : ''}
+      <h2>Who owes</h2><table><thead><tr><th>Customer</th><th>Phone</th><th class="r">0–30 days</th><th class="r">31–60</th><th class="r">61–90</th><th class="r">90+</th><th class="r">Owes</th><th>Last paid</th></tr></thead><tbody>
+      ${r.debtors.map((d) => `<tr><td>${esc(d.name)}</td><td>${esc(d.phone || '')}</td>${['d0_30', 'd31_60', 'd61_90', 'd90_plus'].map((k) => `<td class="r">${N(d[k]) ? naira(d[k]) : ''}</td>`).join('')}<td class="r"><b>${naira(d.balance)}</b></td><td>${d.last_payment ? fmtDate(d.last_payment) : 'never'}</td></tr>`).join('')}
+      <tr class="gt"><td colspan="6">TOTAL OWED</td><td class="r">${naira(r.total)}</td><td></td></tr></tbody></table>` });
     $('#exp-d', body).onclick = () => downloadCSV('debtors.csv', [['Customer', 'Phone', 'Owes', '0-30', '31-60', '61-90', '90+'], ...r.debtors.map((d) => [d.name, d.phone, N(d.balance), N(d.d0_30), N(d.d31_60), N(d.d61_90), N(d.d90_plus)])]);
   }
 

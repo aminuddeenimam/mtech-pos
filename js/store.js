@@ -150,6 +150,9 @@ export async function pull(full = false) {
     if (tmp) { S.sales.delete(tmp.key); tx.push(idb.del('sales', tmp.key)); }
     S.sales.set(s.id, { ...s, key: s.id });
   }
+  // The owner reset data on the server: throw away this device's copy and load a fresh one
+  const prevReset = S.settings && S.settings.lastReset;
+  if (!d.full && d.settings.lastReset && d.settings.lastReset !== prevReset) { await resetDevice(); return; }
   S.locations = d.locations; S.users = d.users; S.settings = d.settings;
   S.lastSync = d.serverTime;
   tx.push(
@@ -167,6 +170,15 @@ export async function pull(full = false) {
   // Re-apply anything still waiting to be sent so the screen shows it
   for (const op of S.outbox) applyLocal(op, true);
   emit('data');
+}
+
+// Clear this device's copy of products, stock, customers, suppliers and sales, then load fresh (unsent work is kept)
+export async function resetDevice() {
+  for (const k of ['products', 'stock', 'customers', 'suppliers']) { S[k].clear(); await idb.clear(k); }
+  for (const [k, s] of S.sales) if (!s.pending) S.sales.delete(k);
+  await idb.clear('sales'); for (const s of S.sales.values()) await idb.put('sales', s);
+  S.lastSync = null; await idb.del('kv', 'lastSync');
+  await pull(true);
 }
 
 // ---------- Push (device → server) ----------

@@ -1,14 +1,14 @@
 // STOCK TAKE — count what's really on the shelf, compare with the system, fix the difference
 import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, int, toast, modal, debounce, emptyState, fmtDateTime, fmtDate, downloadCSV, animateCounts, confirmBox } from '../util.js';
-import { S, productList, get, post, put, refresh, branchName } from '../store.js';
+import { S, productList, get, post, put, refresh, branchName, isManager } from '../store.js';
 import { scanWithCamera } from './sell.js';
 import { openAI } from './ai.js';
 import { nativePrint } from '../native.js';
 
 export async function render(root) {
   root.innerHTML = `<div class="card"><div class="card-head"><h3>Stock takes at ${esc(branchName(S.branchId))}</h3>
-      <button class="btn primary" id="new" style="margin-left:auto">${icon('plus')}Start a stock take</button></div>
+      ${isManager() ? `<button class="btn primary" id="new" style="margin-left:auto">${icon('plus')}Start a stock take</button>` : ''}</div>
       <p class="small muted" style="margin-top:-6px">Count what is really on the shelves. The POS compares your count with what it expected and shows every gap and its ₦ value. Sales can continue while you count.</p>
       <div id="list"><div class="skel" style="height:120px"></div></div></div>`;
   const load = async () => {
@@ -23,7 +23,7 @@ export async function render(root) {
     } catch (e) { $('#list', root).innerHTML = emptyState('wifiOff', 'Stock take needs internet', e.message); }
   };
   $('#list', root).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) openTake(Number(tr.dataset.id), load); };
-  $('#new', root).onclick = () => {
+  if ($('#new', root)) $('#new', root).onclick = () => {
     const cats = [...new Set(productList().map((p) => p.category))].sort();
     modal({
       title: 'Start a stock take',
@@ -79,8 +79,8 @@ function openTake(id, onChange) {
           <td class="num">${l.diff == null ? '<span class="muted">—</span>' : `<span class="${l.diff > 0 ? 'diff-pos' : l.diff < 0 ? 'diff-neg' : 'diff-zero'}">${l.diff > 0 ? '+' : ''}${l.diff}</span>`}</td>
           <td class="num hide-sm">${l.diff_value ? `<span class="${l.diff_value > 0 ? 'diff-pos' : 'diff-neg'}">${naira(l.diff_value)}</span>` : ''}</td></tr>`).join('')
           || `<tr><td colspan="5">${emptyState('check', filter === 'todo' ? 'Everything is counted' : 'Nothing here')}</td></tr>`;
-        m.querySelector('#tk-apply').classList.toggle('hide', !open);
-        m.querySelector('#tk-cancel').classList.toggle('hide', !open);
+        m.querySelector('#tk-apply').classList.toggle('hide', !open || !isManager());
+        m.querySelector('#tk-cancel').classList.toggle('hide', !open || !isManager());
       };
       const load = async () => { try { take = (await get(`/stock-takes/${id}`)).stockTake; draw(); } catch (e) { toast(e.message, 'bad'); } };
       const send = async (lines) => {

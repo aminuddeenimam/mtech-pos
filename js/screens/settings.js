@@ -1,12 +1,12 @@
 // SETTINGS — account, staff, branches, business & receipt, sales rules, sync centre, activity log
 import { icon } from '../icons.js';
 import { $, $$, esc, toast, modal, emptyState, fmtDateTime, N, initials, naira, ago } from '../util.js';
-import { S, isOwner, isManager, get, post, put, refresh, failedOps, retryFailed, discardOp, syncNow, branchName } from '../store.js';
+import { S, isOwner, isManager, get, post, put, refresh, failedOps, retryFailed, discardOp, syncNow, branchName, resetDevice } from '../store.js';
 import { api } from '../api.js';
 import { saveTextFile } from '../native.js';
 
 export async function render(root) {
-  const sections = [['account', 'My account', 'user'], ...(isManager() ? [['staff', 'Staff', 'users']] : []), ...(isOwner() ? [['branches', 'Branches', 'store'], ['business', 'Business & receipt', 'receipt'], ['rules', 'Sales rules', 'shield'], ['backup', 'Backup', 'download']] : []),
+  const sections = [['account', 'My account', 'user'], ...(isManager() ? [['staff', 'Staff', 'users']] : []), ...(isOwner() ? [['branches', 'Branches', 'store'], ['business', 'Business & receipt', 'receipt'], ['rules', 'Sales rules', 'shield'], ['backup', 'Backup', 'download'], ['reset', 'Reset', 'alert']] : []),
     ['sync', 'Sync & offline', 'wifi'], ...(isManager() ? [['log', 'Activity log', 'history']] : [])];
   let sec = 'account';
   root.innerHTML = `<div class="grid" style="grid-template-columns:240px minmax(0,1fr)" id="g">
@@ -14,7 +14,7 @@ export async function render(root) {
     <div class="card" id="sbody"></div></div>`;
   if (window.innerWidth <= 760) $('#g', root).style.gridTemplateColumns = 'minmax(0,1fr)';
   const body = $('#sbody', root);
-  const show = (k) => { sec = k; $$('#snav a', root).forEach((a) => a.classList.toggle('active', a.dataset.s === k)); ({ account, staff, branches, business, rules, sync, log, backup })[k](); };
+  const show = (k) => { sec = k; $$('#snav a', root).forEach((a) => a.classList.toggle('active', a.dataset.s === k)); ({ account, staff, branches, business, rules, sync, log, backup, reset })[k](); };
   $('#snav', root).onclick = (e) => { const a = e.target.closest('a'); if (!a) return; e.preventDefault(); show(a.dataset.s); };
 
   function account() {
@@ -36,21 +36,27 @@ export async function render(root) {
   async function staff() {
     body.innerHTML = '<div class="skel" style="height:200px"></div>';
     let users; try { users = (await get('/users')).users; } catch (e) { body.innerHTML = emptyState('wifiOff', 'Needs internet', e.message); return; }
-    body.innerHTML = `<div class="card-head"><h3>Staff</h3>${isOwner() ? `<button class="btn primary sm" id="add" style="margin-left:auto">${icon('plus')}Add staff</button>` : ''}</div>
+    body.innerHTML = `<div class="card-head"><h3>Staff${isOwner() ? '' : ` at ${esc(branchName(S.user.locationId))}`}</h3><button class="btn primary sm" id="add" style="margin-left:auto">${icon('plus')}${isOwner() ? 'Add staff' : 'Add cashier'}</button></div>
       <p class="small muted" style="margin-top:-6px"><b>Owner</b>: everything, all branches. <b>Manager</b>: everything at their branch, sees cost and profit, can cancel sales and do returns, stock takes, purchasing. <b>Cashier</b>: sell, take payments, add customers — no cost prices.</p>
-      <div class="list">${users.map((u) => `<div class="li ${isOwner() ? 'click' : ''}" data-id="${u.id}"><div class="avatar ${u.role === 'owner' ? 'gold' : ''}">${esc(initials(u.name))}</div>
+      ${isOwner() ? '' : '<p class="small" style="color:var(--info)">As a branch manager you can add and change cashiers for your branch. Managers and owners are added by the owner.</p>'}
+      <div class="list">${users.map((u) => `<div class="li ${isOwner() || (u.role === 'cashier' && u.locationId === S.user.locationId) ? 'click' : ''}" data-id="${u.id}"><div class="avatar ${u.role === 'owner' ? 'gold' : ''}">${esc(initials(u.name))}</div>
         <div class="grow"><b>${esc(u.name)}</b> ${u.active ? '' : '<span class="pill grey">switched off</span>'}<div class="tiny muted">@${esc(u.username)} · ${esc(branchName(u.locationId) || 'All branches')}${u.commissionRate ? ` · ${u.commissionRate}% commission` : ''}</div></div>
         <span class="pill ${u.role === 'owner' ? 'gold' : u.role === 'manager' ? 'info' : 'grey'}">${u.role}</span></div>`).join('')}</div>`;
     const add = $('#add', body); if (add) add.onclick = () => staffForm(null).then(staff);
-    if (isOwner()) body.querySelector('.list').onclick = (e) => { const li = e.target.closest('[data-id]'); if (li) staffForm(users.find((u) => u.id === Number(li.dataset.id))).then(staff); };
+    body.querySelector('.list').onclick = (e) => {
+      const li = e.target.closest('[data-id]'); if (!li) return;
+      const u = users.find((x) => x.id === Number(li.dataset.id));
+      if (!isOwner() && !(u.role === 'cashier' && u.locationId === S.user.locationId)) return toast('Only the owner can change managers and owners', 'bad');
+      staffForm(u).then(staff);
+    };
   }
   function staffForm(u) {
     return new Promise((resolve) => modal({
       title: u ? `Edit ${esc(u.name)}` : 'Add staff',
       body: `<div class="form-grid"><label class="field"><span>Full name</span><input class="input" id="u-n" value="${esc(u?.name || '')}"></label>
         <label class="field"><span>Username (for signing in)</span><input class="input" id="u-u" value="${esc(u?.username || '')}" ${u ? 'disabled' : ''} autocapitalize="none"></label>
-        <label class="field"><span>Role</span><select class="input" id="u-r">${['cashier', 'manager', 'owner'].map((r) => `<option ${u?.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
-        <label class="field"><span>Branch</span><select class="input" id="u-l">${S.locations.map((l) => `<option value="${l.id}" ${u?.locationId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>Role</span><select class="input" id="u-r" ${isOwner() ? '' : 'disabled'}>${(isOwner() ? ['cashier', 'manager', 'owner'] : ['cashier']).map((r) => `<option ${u?.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+        <label class="field"><span>Branch</span><select class="input" id="u-l" ${isOwner() ? '' : 'disabled'}>${S.locations.filter((l) => isOwner() || l.id === S.user.locationId).map((l) => `<option value="${l.id}" ${(u ? u.locationId : S.branchId) === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
         <label class="field"><span>Phone</span><input class="input" id="u-p" value="${esc(u?.phone || '')}"></label>
         <label class="field"><span>Commission on sales (%)</span><input class="input" id="u-c" type="number" min="0" max="100" step="0.1" value="${u?.commissionRate || ''}"></label>
         <label class="field full"><span>${u ? 'New password (leave empty to keep)' : 'Password (at least 6 characters)'}</span><input class="input" id="u-pw" type="password" autocomplete="new-password"></label>
@@ -115,16 +121,16 @@ export async function render(root) {
     const s = S.settings.sales || {};
     body.innerHTML = `<h3 style="margin-top:0">Sales rules</h3><div class="form-grid" style="max-width:640px">
       <label class="field"><span>Most a cashier can discount (%)</span><input class="input" id="r-d" type="number" min="0" max="100" value="${N(s.cashierMaxDiscountPct ?? 10)}"></label>
-      <label class="field"><span>Staff share of mark-up (%)</span><input class="input" id="r-m" type="number" min="0" max="100" value="${N(s.markupStaffSharePct)}"></label>
+      <label class="field"><span>CEO share of each branch's mark-up (%)</span><input class="input" id="r-m" type="number" min="0" max="100" value="${N(s.markupCeoSharePct)}"></label>
       <label class="field"><span>Loyalty points per ₦1,000 spent (0 = off)</span><input class="input" id="r-l" type="number" min="0" value="${N(s.loyaltyPointsPer1000 ?? 1)}"></label>
       <div></div>
       <label class="check full"><input type="checkbox" id="r-n" ${s.allowNegativeStock !== false ? 'checked' : ''}> Allow selling items that show 0 in stock (stock goes negative and is flagged)</label>
       <label class="check full"><input type="checkbox" id="r-r" ${s.cashierCanReturn ? 'checked' : ''}> Cashiers can process returns</label></div>
-      <p class="small muted">Mark-up is what staff sell above the owner's price. The staff share is shown in Reports → Mark-up for each person.</p>
+      <p class="small muted">Mark-up is what a branch sells above the owner's price. It belongs to the branch; only the CEO share above comes to you, shown in Reports → Mark-up.</p>
       <button class="btn primary" id="r-ok">Save</button>`;
     $('#r-ok', body).onclick = async () => {
       try {
-        await api('/settings/sales', { method: 'PUT', body: { value: { ...s, cashierMaxDiscountPct: N($('#r-d', body).value), markupStaffSharePct: N($('#r-m', body).value), loyaltyPointsPer1000: N($('#r-l', body).value), allowNegativeStock: $('#r-n', body).checked, cashierCanReturn: $('#r-r', body).checked } } });
+        await api('/settings/sales', { method: 'PUT', body: { value: { ...s, cashierMaxDiscountPct: N($('#r-d', body).value), markupCeoSharePct: N($('#r-m', body).value), loyaltyPointsPer1000: N($('#r-l', body).value), allowNegativeStock: $('#r-n', body).checked, cashierCanReturn: $('#r-r', body).checked } } });
         await refresh(); toast('Saved', 'ok');
       } catch (e) { toast(e.message, 'bad'); }
     };
@@ -149,6 +155,59 @@ export async function render(root) {
         toast('Backup downloaded', 'ok');
       } catch (e) { toast(e.message, 'bad'); }
       finally { btn.disabled = false; btn.innerHTML = `${icon('download')}Download full backup`; }
+    };
+  }
+
+  function reset() {
+    const PARTS = [
+      ['stock', 'Stock quantities → 0', 'Keeps your products and prices; every quantity becomes zero (e.g. before loading a new closing stock).'],
+      ['sales', 'Sales, payments, till days & expenses', 'Deletes every sale and payment. Customer balances go back to ₦0.'],
+      ['customers', 'Customers', 'Deletes all customers (and their sales).'],
+      ['products', 'Products', 'Deletes all products with their stock and history (and sales, orders, transfers, stock takes).'],
+      ['purchasing', 'Suppliers & purchase orders', ''],
+      ['transfers', 'Branch transfers', ''],
+      ['stocktakes', 'Stock takes', ''],
+    ];
+    let backedUp = false;
+    body.innerHTML = `<h3 style="margin-top:0;color:var(--bad)">${icon('alert').replace('<svg', '<svg style="width:20px;height:20px;vertical-align:-4px"')} Reset</h3>
+      <p class="small muted" style="margin-top:-6px">Start fresh. This cannot be undone. Staff accounts, branches and settings are always kept.</p>
+      <div class="col">${PARTS.map(([k, l, d]) => `<label class="check" style="align-items:flex-start"><input type="checkbox" data-p="${k}" style="margin-top:3px"><span><b>${l}</b>${d ? `<div class="tiny muted" style="font-weight:500">${d}</div>` : ''}</span></label>`).join('')}
+        <label class="check"><input type="checkbox" id="rs-all"><b style="color:var(--bad)">Everything above (start completely fresh)</b></label></div>
+      <label class="field" id="rs-branch-f" style="margin-top:12px;max-width:360px"><span>Stock reset for</span><select class="input" id="rs-branch"><option value="">All branches</option>${S.locations.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></label>
+      <div class="card tight flat" style="background:var(--input);margin-top:16px">
+        <b>Step 1 — download a backup first</b><p class="small muted" style="margin:4px 0 10px">So you can always see what was there before.</p>
+        <button class="btn" id="rs-bk">${icon('download')}Download backup</button> <span class="small" id="rs-bk-ok"></span></div>
+      <div class="card tight flat" style="background:var(--bad-soft);margin-top:12px">
+        <b>Step 2 — confirm</b><div class="form-grid" style="margin-top:8px">
+        <label class="field"><span>Type RESET</span><input class="input" id="rs-word" autocomplete="off" placeholder="RESET"></label>
+        <label class="field"><span>Your password</span><input class="input" id="rs-pw" type="password" autocomplete="current-password"></label></div>
+        <button class="btn danger lg" id="rs-go" style="margin-top:12px" disabled>${icon('trash')}Reset now</button></div>`;
+    const checks = () => [...body.querySelectorAll('[data-p]')].filter((c) => c.checked).map((c) => c.dataset.p);
+    const update = () => {
+      const p = checks(); const all = $('#rs-all', body).checked;
+      $('#rs-branch-f', body).classList.toggle('hide', !(p.length === 1 && p[0] === 'stock') || all);
+      $('#rs-go', body).disabled = !backedUp || (!p.length && !all) || $('#rs-word', body).value.trim() !== 'RESET' || !$('#rs-pw', body).value;
+    };
+    body.oninput = update; body.onchange = (e) => { if (e.target.id === 'rs-all') body.querySelectorAll('[data-p]').forEach((c) => { c.checked = e.target.checked; }); update(); };
+    $('#rs-bk', body).onclick = async () => {
+      try {
+        const data = await api('/backup', { timeout: 120000 });
+        saveTextFile(`mtech-pos-backup-before-reset-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data), 'application/json');
+        localStorage.setItem('mtech_last_backup', new Date().toISOString());
+        backedUp = true; $('#rs-bk-ok', body).innerHTML = '<span class="pill ok">Backup downloaded</span>'; update();
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+    $('#rs-go', body).onclick = async () => {
+      const all = $('#rs-all', body).checked; const parts = all ? 'everything' : checks();
+      const what = all ? 'EVERYTHING (products, stock, customers, sales, orders…)' : PARTS.filter(([k]) => parts.includes(k)).map(([, l]) => l).join(', ');
+      if (!confirm(`Last chance: delete ${what}? This cannot be undone.`)) return;
+      const btn = $('#rs-go', body); btn.disabled = true; btn.textContent = 'Resetting…';
+      try {
+        const r = await api('/admin/reset', { method: 'POST', body: { parts, confirm: 'RESET', password: $('#rs-pw', body).value, locationId: Number($('#rs-branch', body).value) || undefined }, timeout: 120000 });
+        await resetDevice();
+        toast('Reset done', 'ok'); reset();
+        console.log('reset', r);
+      } catch (e) { toast(e.message, 'bad'); btn.disabled = false; btn.innerHTML = `${icon('trash')}Reset now`; }
     };
   }
 

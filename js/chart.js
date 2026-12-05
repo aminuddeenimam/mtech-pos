@@ -48,3 +48,26 @@ export function barChart(el, points, { height = 180, color = 'var(--navy-3)', fm
       <div class="tiny muted ellipsis" style="max-width:100%">${esc(p.label)}</div></div>`).join('')}</div>`;
   requestAnimationFrame(() => requestAnimationFrame(() => el.querySelectorAll('[data-h]').forEach((b) => { b.style.height = b.dataset.h + 'px'; })));
 }
+
+// Donut / pie chart with legend. segments: [{ label, value, color }]
+export const PIE_COLORS = ['#163a6b', '#c9a23f', '#16865a', '#7c5cff', '#e8558f', '#f08a24', '#2a6fdb', '#d23f3f', '#5fb7a8', '#9aa6b8'];
+export function donutChart(el, segments, { size = 190, fmt = compact, center = '' } = {}) {
+  const segs = segments.filter((s) => Number(s.value) > 0);
+  const total = segs.reduce((a, s) => a + Number(s.value), 0);
+  if (!total) { el.innerHTML = '<div class="muted small center" style="padding:40px 0">No data for this period</div>'; return; }
+  const r = 70; const C = 2 * Math.PI * r; let acc = 0;
+  const arcs = segs.map((s, i) => {
+    const frac = Number(s.value) / total; const len = frac * C;
+    const color = s.color || PIE_COLORS[i % PIE_COLORS.length];
+    const a = `<circle r="${r}" cx="90" cy="90" fill="none" stroke="${color}" stroke-width="28" data-len="${len}" stroke-dashoffset="${-acc}" transform="rotate(-90 90 90)" style="stroke-dasharray:0 ${C};transition:stroke-dasharray .9s cubic-bezier(.2,.8,.2,1) ${i * 70}ms;cursor:pointer"><title>${esc(s.label)}: ${esc(fmt(s.value))} (${Math.round(frac * 100)}%)</title></circle>`;
+    acc += len; return { a, color, frac };
+  });
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;justify-content:center">
+    <svg viewBox="0 0 180 180" width="${size}" height="${size}" style="flex-shrink:0">${arcs.map((x) => x.a).join('')}
+      <text x="90" y="86" text-anchor="middle" font-size="11" fill="var(--ink-3)" font-weight="700">${esc(center || 'Total')}</text>
+      <text x="90" y="106" text-anchor="middle" font-size="17" fill="var(--ink)" font-weight="800">${esc(fmt(total))}</text></svg>
+    <div class="list" style="flex:1;min-width:170px">${segs.map((s, i) => `<div class="li" style="padding:7px 4px">
+      <span style="width:12px;height:12px;border-radius:4px;background:${arcs[i].color};flex-shrink:0"></span>
+      <span class="grow small ellipsis">${esc(s.label)}</span><b class="small num">${esc(fmt(s.value))}</b><span class="tiny muted" style="width:36px;text-align:right">${Math.round(arcs[i].frac * 100)}%</span></div>`).join('')}</div></div>`;
+  requestAnimationFrame(() => requestAnimationFrame(() => el.querySelectorAll('circle[data-len]').forEach((c) => { c.style.strokeDasharray = `${c.dataset.len} ${C}`; })));
+}

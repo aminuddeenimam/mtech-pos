@@ -154,6 +154,38 @@ export function outstandingText(data) {
 }
 export const shareWhatsApp = (phone, text) => openExternal(waLink(phone, text));
 
+// ---------- Letterhead for A4 reports (navy & gold wave, like the invoices) ----------
+const LETTERHEAD_CSS = `
+#print .lh { position: relative; height: 32mm; margin: 0 0 5mm; color: #fff; border-radius: 3mm; overflow: hidden; }
+#print .lh svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#print .lh .in { position: relative; z-index: 1; display: flex; align-items: center; gap: 4mm; padding: 4.5mm 6mm 0; }
+#print .lh img { width: 17mm; height: 17mm; border-radius: 4mm; background: #fff; padding: .8mm; }
+#print .lh h1 { margin: 0; font-size: 16pt; letter-spacing: -.2pt; } #print .lh .sub { font-size: 8.5pt; opacity: .85; }
+#print .lh .doc { margin-left: auto; text-align: right; font-size: 8.5pt; } #print .lh .doc b { display: block; font-size: 14pt; color: #e5c66e; letter-spacing: .6pt; text-transform: uppercase; }
+#print .rp { font: 8.8pt/1.3 'Plus Jakarta Sans', Arial, sans-serif; color: #0f1d33; }
+#print .rp h2 { font-size: 11pt; color: #0b1f3a; margin: 5mm 0 2mm; border-left: 1.2mm solid #c9a23f; padding-left: 2mm; }
+#print .rp .sum { display: flex; flex-wrap: wrap; gap: 3mm; margin-bottom: 3mm; }
+#print .rp .sum div { flex: 1; min-width: 32mm; background: #f4f1e6; border-radius: 2mm; padding: 2mm 3mm; font-size: 8pt; } #print .rp .sum b { display: block; font-size: 11.5pt; color: #0b1f3a; }
+#print .rp table { width: 100%; border-collapse: collapse; }
+#print .rp th { background: #0b1f3a; color: #fff; text-align: left; padding: 1.5mm 2mm; font-size: 7.8pt; letter-spacing: .3pt; }
+#print .rp td { padding: .6mm 2mm; border-bottom: .2mm solid #e3e8f0; line-height: 1.2; } #print .rp .r { text-align: right; white-space: nowrap; }
+#print .rp tr.gt td { font-weight: 800; background: #0b1f3a; color: #fff; padding: 1.4mm 2mm; } #print .rp tr.st td { font-weight: 800; border-top: .4mm solid #0b1f3a; }
+#print .rp .neg { color: #d23f3f; font-weight: 700; } #print .rp .pos { color: #16865a; font-weight: 700; } #print .rp .muted { color: #7b8aa3; }
+#print .rp thead { display: table-header-group; } #print .rp tr { page-break-inside: avoid; }
+#print .rp .sign { margin-top: 10mm; display: flex; justify-content: space-between; font-size: 9pt; }`;
+
+export function letterhead(docTitle, subLine = '', right = '') {
+  const b = biz();
+  return `<div class="lh"><svg viewBox="0 0 800 150" preserveAspectRatio="none"><path d="M0 0h800v100c-120 34-230 46-360 24S170 70 0 120z" fill="#0b1f3a"/><path d="M0 120c170-50 300-34 440-8s240 8 360-16v10c-120 28-230 38-360 16S170 82 0 130z" fill="#c9a23f"/></svg>
+    <div class="in"><img src="icons/crest.png" alt=""><div><h1>${esc(b.name)}</h1><div class="sub">${esc(subLine || b.legalName || '')}</div></div>
+    <div class="doc"><b>${esc(docTitle)}</b>${right}</div></div></div>`;
+}
+
+// Generic A4 report: printReport({ title, sub, right, html })
+export function printReport({ title, sub = '', right = '', html }) {
+  printHTML(`<div class="rp">${letterhead(title, sub, right || `Printed ${fmtDateTime(new Date())}`)}${html}</div>`, `@page { size: A4; margin: 12mm 12mm 14mm; }` + LETTERHEAD_CSS);
+}
+
 // ---------- Stock list (A4, grouped by category, like the QuickBooks inventory report) ----------
 const STOCK_CSS = `
 @page { size: A4; margin: 12mm 12mm 14mm; }
@@ -197,11 +229,10 @@ export function printStockList(rows, { branch = '', showCost = false, title = 'S
   }).join('');
   const now = new Date();
   printHTML(`<div class="sr">
-    <div class="hd"><img src="icons/crest.png" alt=""><div><h1>${esc(title)}</h1><div class="sub">${esc(b.name)} · ${esc(branch)}</div></div>
-      <div class="right">As of ${fmtDateTime(now)}<br>${rows.length} products</div></div>
+    ${letterhead(title, branch, `As of ${fmtDateTime(now)}<br>${rows.length} products`)}
     <div class="sum"><div>Products<b>${rows.length.toLocaleString('en-NG')}</b></div><div>Pieces on hand<b>${tQty.toLocaleString('en-NG')}</b></div>
       <div>Value at selling price<b>${naira(tVal)}</b></div>${showCost ? `<div>Value at cost<b>${naira(tCost)}</b></div>` : ''}</div>
     <table><thead><tr><th>Product</th><th class="r">On hand</th><th class="r">Selling price</th><th class="r">Value</th>${showCost ? '<th class="r">Cost</th><th class="r">Cost value</th>' : ''}</tr></thead>
     <tbody>${body}<tr class="gt"><td>GRAND TOTAL</td><td class="r">${tQty.toLocaleString('en-NG')}</td><td></td><td class="r">${naira(tVal)}</td>${showCost ? `<td></td><td class="r">${naira(tCost)}</td>` : ''}</tr></tbody></table>
-  </div>`, STOCK_CSS);
+  </div>`, STOCK_CSS + LETTERHEAD_CSS);
 }

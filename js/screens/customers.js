@@ -2,7 +2,7 @@
 import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, toast, modal, debounce, initials, emptyState, fmtDate, fmtDateTime, ago, animateCounts, waLink, downloadCSV } from '../util.js';
 import { S, on, customerList, addCustomer, recordDebtPayment, findCustomer, isManager, get, post, put, refresh, salesList } from '../store.js';
-import { printOutstanding, outstandingText, shareWhatsApp, printInvoice } from '../print.js';
+import { printOutstanding, outstandingText, shareWhatsApp, printInvoice, printReport } from '../print.js';
 
 export function customerForm(existing = null) {
   const c = existing || {};
@@ -130,6 +130,7 @@ export async function openCustomer(c) {
       <div class="row wrap" style="margin-bottom:6px">
         <button class="btn gold" id="pay">${icon('coins')}Record payment</button>
         <button class="btn primary" id="out">${icon('fileText')}Outstanding invoices</button>
+        <button class="btn" id="book">${icon('print')}Print book</button>
         ${c.phone ? `<a class="btn" id="call" href="tel:${esc(c.phone)}">${icon('phone')}Call</a>` : ''}
         <button class="btn ghost" id="edit">${icon('edit')}Edit</button>
         ${isManager() ? `<button class="btn ghost" id="adj">${icon('layers')}Opening balance / adjust</button>` : ''}
@@ -144,7 +145,7 @@ export async function openCustomer(c) {
           <div class="card tight stat"><div class="lbl">Owes now</div><div class="val num" style="color:${N(cur.balance) > 0 ? 'var(--bad)' : 'var(--ok)'}">${naira(cur.balance)}</div>
             ${N(cur.credit_limit) ? `<div class="bar" style="margin-top:4px"><i style="width:${Math.min(100, (N(cur.balance) / N(cur.credit_limit)) * 100)}%;background:${N(cur.balance) > N(cur.credit_limit) ? 'var(--bad)' : 'var(--gold)'}"></i></div><div class="tiny muted">Limit ${naira(cur.credit_limit)}</div>` : ''}</div>
           <div class="card tight stat"><div class="lbl">Bought in total</div><div class="val num">${naira(cur.lifetime_spend || (data ? data.sales.filter((s) => s.status === 'completed').reduce((a, s) => a + N(s.total) - N(s.refunded_total), 0) : 0))}</div><div class="tiny muted">${data ? data.sales.length : '…'} invoices</div></div>
-          <div class="card tight stat"><div class="lbl">Loyalty points</div><div class="val num">${N(cur.loyalty_points)}</div><div class="tiny muted">${cur.type === 'wholesale' ? 'Wholesale customer' : 'Retail customer'}${N(cur.discount_pct) ? ` · ${cur.discount_pct}% off` : ''}</div></div>`;
+          <div class="card tight stat"><div class="lbl">Total money received</div><div class="val num" style="color:var(--ok)">${data ? naira(data.received.total) : '…'}</div><div class="tiny muted">${data ? `${naira(data.received.at_sale)} at sale · ${naira(data.received.debt_payments)} in ${data.received.debt_payment_count} debt payment${data.received.debt_payment_count === 1 ? '' : 's'}` : ''}</div></div>`;
       };
       const body = m.querySelector('#tab-body');
       const drawTab = () => {
@@ -186,6 +187,7 @@ export async function openCustomer(c) {
       };
       m.querySelector('#pay').onclick = async () => { await paymentDialog(c); drawStats(); await load(); };
       m.querySelector('#out').onclick = () => outstandingDialog(c);
+      m.querySelector('#book').onclick = () => { if (data) printBook(findCustomer(c.key) || c, data); else toast('Still loading — needs internet', 'bad'); };
       m.querySelector('#edit').onclick = async () => { if (!c.id) return toast('Wait until this customer is sent to the server', 'bad'); const x = await customerForm(c); if (x) { close(); openCustomer(x); } };
       const adj = m.querySelector('#adj');
       if (adj) adj.onclick = () => adjustDialog(c).then(load);
@@ -268,3 +270,20 @@ function adjustDialog(c) {
 }
 
 export { salesList };
+
+// The customer's book: every invoice, every payment, running balance, and totals
+function printBook(c, data) {
+  const T = { credit_sale: 'Credit sale', payment: 'Payment received', return: 'Return', void: 'Sale cancelled', adjustment: 'Adjustment' };
+  const added = data.statement.filter((e) => N(e.amount) > 0).reduce((a, e) => a + N(e.amount), 0);
+  const paid = -data.statement.filter((e) => N(e.amount) < 0).reduce((a, e) => a + N(e.amount), 0);
+  const sales = data.sales.filter((s) => s.status === 'completed');
+  printReport({ title: 'Customer book', sub: `${c.name}${c.phone ? ' · ' + c.phone : ''}${c.business_name ? ' · ' + c.business_name : ''}`, html: `
+    <div class="sum"><div>Bought in total<b>${naira(sales.reduce((a, s) => a + N(s.total) - N(s.refunded_total), 0))}</b></div>
+      <div>Total money received<b>${naira(data.received.total)}</b></div><div>Debt part-payments<b>${naira(data.received.debt_payments)}</b></div><div>Owes now<b>${naira(c.balance)}</b></div></div>
+    <h2>Debt account (running balance)</h2><table><thead><tr><th>Date</th><th>What</th><th>Reference</th><th class="r">Added to debt</th><th class="r">Paid / taken off</th><th class="r">Balance</th></tr></thead><tbody>
+      ${data.statement.map((e) => `<tr><td>${fmtDateTime(e.timestamp)}</td><td>${T[e.type] || e.type}</td><td>${esc(e.ref || '')}</td><td class="r">${N(e.amount) > 0 ? naira(e.amount) : ''}</td><td class="r pos">${N(e.amount) < 0 ? naira(-N(e.amount)) : ''}</td><td class="r"><b>${naira(e.balance_after)}</b></td></tr>`).join('') || '<tr><td colspan="6">No credit history</td></tr>'}
+      <tr class="gt"><td colspan="3">TOTAL</td><td class="r">${naira(added)}</td><td class="r">${naira(paid)}</td><td class="r">${naira(c.balance)}</td></tr></tbody></table>
+    <h2>All invoices</h2><table><thead><tr><th>Invoice</th><th>Date</th><th>Branch</th><th>Items</th><th class="r">Total</th><th class="r">Still owed</th></tr></thead><tbody>
+      ${data.sales.map((s) => `<tr><td>${esc(s.receipt_no)}${s.status === 'voided' ? ' (cancelled)' : ''}</td><td>${fmtDate(s.timestamp)}</td><td>${esc(s.location_name || '')}</td><td>${(s.lines || []).map((l) => `${esc(l.name)} × ${l.qty}`).join(', ')}</td><td class="r">${naira(s.total)}</td><td class="r ${N(s.balance_due) ? 'neg' : ''}">${N(s.balance_due) ? naira(s.balance_due) : '—'}</td></tr>`).join('')}</tbody></table>
+    <div class="sign"><span>Customer: ____________________</span><span>For M-Tech: ____________________</span></div>` });
+}
