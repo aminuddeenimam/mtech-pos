@@ -1,7 +1,7 @@
 // App shell: sign-in, sidebar, top bar, routing between screens
 import { icon } from './icons.js';
 import { $, $$, esc, toast, initials, greeting, modal, confirmBox } from './util.js';
-import { S, on, boot, login, logout, isOwner, isManager, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI } from './store.js';
+import { S, on, boot, login, logout, isOwner, isManager, isViewer, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI } from './store.js';
 import { openAI } from './screens/ai.js';
 import { api } from './api.js';
 
@@ -17,7 +17,11 @@ const SCREENS = {
   till: { title: 'Till & Expenses', icon: 'wallet', load: () => import('./screens/till.js') },
   reports: { title: 'Reports', icon: 'chart', load: () => import('./screens/reports.js') },
   settings: { title: 'Settings', icon: 'settings', load: () => import('./screens/settings.js') },
+  lookup: { title: 'Price check', icon: 'search', viewer: true, load: () => import('./screens/lookup.js') },
 };
+// Viewers (shop members) only get Price check; everyone else gets every screen their role allows
+const allowed = (k) => !!SCREENS[k] && (isViewer() ? k === 'lookup' : !SCREENS[k].viewer && !(SCREENS[k].manager && !isManager()));
+const home = () => (isViewer() ? 'lookup' : 'dashboard');
 const NAV = [
   ['dashboard', 'sell', 'sales', 'customers'],
   ['products', 'purchasing', 'transfers', 'stocktake'],
@@ -74,7 +78,7 @@ function renderLogin() {
     try {
       const pw = $('#lp').value;
       await login($('#lu').value.trim(), pw);
-      renderShell(); go(location.hash.slice(2) || 'dashboard');
+      renderShell(); go(location.hash.slice(2) || home());
       toast(`${greeting()}, ${S.user.name.split(' ')[0]}!`, 'ok');
       if (pw === 'changeme123') forceNewPassword(pw);
     } catch (ex) {
@@ -109,7 +113,7 @@ function forceNewPassword(current) {
 // ---------- Shell ----------
 function navLink(key) {
   const s = SCREENS[key];
-  if (s.manager && !isManager()) return '';
+  if (!allowed(key)) return '';
   return `<a href="#/${key}" data-nav="${key}">${icon(s.icon)}<span>${s.title}</span>${key === 'settings' ? '<i class="badge hide" id="sync-badge"></i>' : ''}</a>`;
 }
 
@@ -120,7 +124,7 @@ function renderShell() {
     <aside class="sidebar">
       <div class="brand"><img src="icons/crest.png" alt=""><div><b>M-Tech POS</b><span>General Merchandise</span></div></div>
       <nav class="nav">
-        ${NAV.map((g, i) => `<div class="nav-label">${NAV_LABELS[i]}</div>${g.map(navLink).join('')}`).join('<div class="nav-sep"></div>')}
+        ${isViewer() ? navLink('lookup') : NAV.map((g, i) => `<div class="nav-label">${NAV_LABELS[i]}</div>${g.map(navLink).join('')}`).join('<div class="nav-sep"></div>')}
       </nav>
       <div class="sidebar-foot">
         <div class="card tight flat full" style="background:var(--gold-soft);border:0">
@@ -148,7 +152,7 @@ function renderShell() {
       <section class="content" id="content"></section>
     </main>
   </div>
-  <nav class="bottom-nav">
+  <nav class="bottom-nav ${isViewer() ? 'hide' : ''}">
     ${BOTTOM.map((k) => k === 'more'
       ? `<a href="#" id="more-btn">${icon('menu')}<span>More</span></a>`
       : `<a href="#/${k}" data-nav="${k}">${icon(SCREENS[k].icon)}<span>${SCREENS[k].title.split(' ')[0]}</span></a>`).join('')}
@@ -194,7 +198,7 @@ function accountMenu() {
 }
 
 function moreMenu() {
-  const keys = Object.keys(SCREENS).filter((k) => !BOTTOM.includes(k) && !(SCREENS[k].manager && !isManager()));
+  const keys = Object.keys(SCREENS).filter((k) => !BOTTOM.includes(k) && allowed(k));
   modal({
     title: 'More',
     body: `<div class="grid g2 keep2 stagger">${keys.map((k) => `<a class="card tight row" href="#/${k}" data-close style="text-decoration:none;color:inherit">
@@ -222,7 +226,7 @@ function updateStatus() {
 
 // ---------- Routing ----------
 export async function go(key) {
-  if (!SCREENS[key] || (SCREENS[key].manager && !isManager())) key = 'dashboard';
+  if (!allowed(key)) key = home();
   if (location.hash !== '#/' + key) { history.replaceState(null, '', '#/' + key); }
   current = key;
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === key));
@@ -255,7 +259,7 @@ window.addEventListener('mtech:update', () => {
   bar.querySelector('#upd-go').onclick = () => location.reload();
 });
 
-window.addEventListener('hashchange', () => { if (S.user) go(location.hash.slice(2) || 'dashboard'); });
+window.addEventListener('hashchange', () => { if (S.user) go(location.hash.slice(2) || home()); });
 window.addEventListener('mtech:logout', () => { logout(true).then(renderLogin); toast('Please sign in again', 'bad'); });
 on((what) => { if (['sync', 'online', 'data', 'ai'].includes(what)) updateStatus(); if (what === 'auth' && !S.user) renderLogin(); });
 
@@ -270,6 +274,6 @@ document.addEventListener('keydown', (e) => {
   const signedIn = await boot();
   if (!signedIn) return renderLogin();
   renderShell();
-  go(location.hash.slice(2) || 'dashboard');
+  go(location.hash.slice(2) || home());
   syncNow().then(() => { refreshMe(); checkAI(); });
 })();

@@ -30,6 +30,7 @@ export const S = {
 const role = () => (S.user ? S.user.role : null);
 export const isOwner = () => role() === 'owner';
 export const isManager = () => role() === 'owner' || role() === 'manager';
+export const isViewer = () => role() === 'viewer';
 export const branch = () => S.locations.find((l) => l.id === S.branchId) || null;
 export const branchName = (id) => (S.locations.find((l) => l.id === id) || {}).name || '';
 export const userName = (id) => (S.users.find((u) => u.id === id) || {}).name || '';
@@ -122,6 +123,7 @@ export async function refreshMe() {
 }
 
 export async function checkAI() {
+  if (role() === 'viewer') { S.aiEnabled = false; return; }
   try { S.aiEnabled = (await api('/ai/status')).enabled; emit('ai'); } catch { /* offline */ }
 }
 

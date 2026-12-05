@@ -4,6 +4,7 @@ import { $, $$, esc, toast, modal, emptyState, fmtDateTime, N, initials, naira, 
 import { S, isOwner, isManager, get, post, put, refresh, failedOps, retryFailed, discardOp, syncNow, branchName, resetDevice } from '../store.js';
 import { api } from '../api.js';
 import { saveTextFile } from '../native.js';
+const ROLE_LABEL = { cashier: 'Cashier — sells', viewer: 'Viewer — price check only', manager: 'Manager — runs a branch', owner: 'Owner — everything' };
 
 export async function render(root) {
   const sections = [['account', 'My account', 'user'], ...(isManager() ? [['staff', 'Staff', 'users']] : []), ...(isOwner() ? [['branches', 'Branches', 'store'], ['business', 'Business & receipt', 'receipt'], ['rules', 'Sales rules', 'shield'], ['backup', 'Backup', 'download'], ['reset', 'Reset', 'alert']] : []),
@@ -39,14 +40,14 @@ export async function render(root) {
     body.innerHTML = `<div class="card-head"><h3>Staff${isOwner() ? '' : ` at ${esc(branchName(S.user.locationId))}`}</h3><button class="btn primary sm" id="add" style="margin-left:auto">${icon('plus')}${isOwner() ? 'Add staff' : 'Add cashier'}</button></div>
       <p class="small muted" style="margin-top:-6px"><b>Owner</b>: everything, all branches. <b>Manager</b>: everything at their branch, sees cost and profit, can cancel sales and do returns, stock takes, purchasing. <b>Cashier</b>: sell, take payments, add customers — no cost prices.</p>
       ${isOwner() ? '' : '<p class="small" style="color:var(--info)">As a branch manager you can add and change cashiers for your branch. Managers and owners are added by the owner.</p>'}
-      <div class="list">${users.map((u) => `<div class="li ${isOwner() || (u.role === 'cashier' && u.locationId === S.user.locationId) ? 'click' : ''}" data-id="${u.id}"><div class="avatar ${u.role === 'owner' ? 'gold' : ''}">${esc(initials(u.name))}</div>
+      <div class="list">${users.map((u) => `<div class="li ${isOwner() || (['cashier', 'viewer'].includes(u.role) && u.locationId === S.user.locationId) ? 'click' : ''}" data-id="${u.id}"><div class="avatar ${u.role === 'owner' ? 'gold' : ''}">${esc(initials(u.name))}</div>
         <div class="grow"><b>${esc(u.name)}</b> ${u.active ? '' : '<span class="pill grey">switched off</span>'}<div class="tiny muted">@${esc(u.username)} · ${esc(branchName(u.locationId) || 'All branches')}${u.commissionRate ? ` · ${u.commissionRate}% commission` : ''}</div></div>
-        <span class="pill ${u.role === 'owner' ? 'gold' : u.role === 'manager' ? 'info' : 'grey'}">${u.role}</span></div>`).join('')}</div>`;
+        <span class="pill ${u.role === 'owner' ? 'gold' : u.role === 'manager' ? 'info' : u.role === 'viewer' ? 'ok' : 'grey'}">${u.role === 'viewer' ? 'viewer · price check' : u.role}</span></div>`).join('')}</div>`;
     const add = $('#add', body); if (add) add.onclick = () => staffForm(null).then(staff);
     body.querySelector('.list').onclick = (e) => {
       const li = e.target.closest('[data-id]'); if (!li) return;
       const u = users.find((x) => x.id === Number(li.dataset.id));
-      if (!isOwner() && !(u.role === 'cashier' && u.locationId === S.user.locationId)) return toast('Only the owner can change managers and owners', 'bad');
+      if (!isOwner() && !(['cashier', 'viewer'].includes(u.role) && u.locationId === S.user.locationId)) return toast('Only the owner can change managers and owners', 'bad');
       staffForm(u).then(staff);
     };
   }
@@ -55,7 +56,7 @@ export async function render(root) {
       title: u ? `Edit ${esc(u.name)}` : 'Add staff',
       body: `<div class="form-grid"><label class="field"><span>Full name</span><input class="input" id="u-n" value="${esc(u?.name || '')}"></label>
         <label class="field"><span>Username (for signing in)</span><input class="input" id="u-u" value="${esc(u?.username || '')}" ${u ? 'disabled' : ''} autocapitalize="none"></label>
-        <label class="field"><span>Role</span><select class="input" id="u-r" ${isOwner() ? '' : 'disabled'}>${(isOwner() ? ['cashier', 'manager', 'owner'] : ['cashier']).map((r) => `<option ${u?.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+        <label class="field"><span>Role</span><select class="input" id="u-r">${(isOwner() ? ['cashier', 'viewer', 'manager', 'owner'] : ['cashier', 'viewer']).map((r) => `<option value="${r}" ${u?.role === r ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select></label>
         <label class="field"><span>Branch</span><select class="input" id="u-l" ${isOwner() ? '' : 'disabled'}>${S.locations.filter((l) => isOwner() || l.id === S.user.locationId).map((l) => `<option value="${l.id}" ${(u ? u.locationId : S.branchId) === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
         <label class="field"><span>Phone</span><input class="input" id="u-p" value="${esc(u?.phone || '')}"></label>
         <label class="field"><span>Commission on sales (%)</span><input class="input" id="u-c" type="number" min="0" max="100" step="0.1" value="${u?.commissionRate || ''}"></label>

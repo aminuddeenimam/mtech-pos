@@ -1,12 +1,12 @@
 // M-Tech POS service worker — keeps the app opening without internet.
 // Bump VERSION on every release so phones pick up the new files.
-const VERSION = 'mtech-pos-v2.2.1';
+const VERSION = 'mtech-pos-v2.3.0';
 const SHELL = [
   './', './index.html', './manifest.json', './css/app.css',
   './js/app.js', './js/api.js', './js/db.js', './js/store.js', './js/util.js', './js/icons.js', './js/print.js', './js/chart.js', './js/native.js',
   './js/screens/dashboard.js', './js/screens/sell.js', './js/screens/sales.js', './js/screens/customers.js', './js/screens/products.js',
   './js/screens/purchasing.js', './js/screens/transfers.js', './js/screens/stocktake.js', './js/screens/till.js', './js/screens/reports.js',
-  './js/screens/settings.js', './js/screens/ai.js',
+  './js/screens/settings.js', './js/screens/ai.js', './js/screens/lookup.js',
   './icons/crest.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 
