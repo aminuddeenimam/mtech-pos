@@ -124,7 +124,7 @@ async function openTransfer(id, after) {
     <tr class="gt"><td><b>Total (${t.lines.reduce((a, l) => a + l.qty, 0)} pcs)</b></td><td></td><td></td><td class="num r"><b>${naira(total)}</b></td></tr></tbody></table>`;
   modal({
     title: `${esc(t.transfer_no)} ${t.status === 'sent' ? '<span class="pill info">on the way</span>' : t.status === 'received' ? '<span class="pill ok">received</span>' : '<span class="pill grey">cancelled</span>'}`, size: 'wide',
-    body: `<div class="row wrap" style="margin-bottom:10px"><span class="pill grey">${esc(t.from_name)}</span>${icon('chevron')}<span class="pill gold">${esc(t.to_name)}</span>
+    body: `<div class="row wrap" style="margin-bottom:10px"><span class="pill grey">${esc(t.from_name)}</span><span style="display:inline-flex;color:var(--ink-3)">${icon('chevron')}</span><span class="pill gold">${esc(t.to_name)}</span>
         <span class="pill grey">${t.price_mode === 'selling' ? 'Selling price (incl. mark-up)' : "Owner's price"}</span></div>
       <div class="small muted" style="margin-bottom:10px">Sent ${fmtDateTime(t.created_at)} by ${esc(t.user_name || '')}${t.received_at ? ` · received ${fmtDateTime(t.received_at)} by ${esc(t.received_by_name || '')}` : ''}${t.note ? ' · ' + esc(t.note) : ''}</div>
       <div class="table-wrap">${table()}</div>`,
