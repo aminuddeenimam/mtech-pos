@@ -41,6 +41,12 @@ export function qtyOf(productId, locationId = S.branchId) {
   const s = S.stock.get(`${productId}:${locationId}`);
   return s ? N(s.qty) : 0;
 }
+// This branch's own selling price for an item (0 = not set, sell at the owner's price)
+export function sellPriceOf(productId, locationId = S.branchId) {
+  const s = S.stock.get(`${productId}:${locationId}`);
+  return s && s.sell_price != null ? N(s.sell_price) : 0;
+}
+export const isBranchManager = () => role() === 'manager';
 export function stockRow(productId, locationId = S.branchId) {
   return S.stock.get(`${productId}:${locationId}`) || { qty: 0, reorder_point: 3, reorder_qty: 0, shelf: '' };
 }

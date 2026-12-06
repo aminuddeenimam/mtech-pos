@@ -2,7 +2,7 @@
 // Used by "viewer" accounts (shop members). Read-only: no buying price, wholesale price, stock value or mark-up.
 import { icon } from '../icons.js';
 import { $, esc, naira, N, debounce, emptyState } from '../util.js';
-import { S, on, qtyOf, stockRow, productList, branch } from '../store.js';
+import { S, on, qtyOf, stockRow, productList, branch, sellPriceOf } from '../store.js';
 
 const words = (s) => String(s || '').toLowerCase();
 
@@ -41,7 +41,7 @@ export async function render(root) {
         <div class="row between" style="align-items:flex-start;gap:10px"><div class="grow" style="min-width:0">
           <b>${esc(p.name)}</b>
           <div class="tiny muted">${esc([p.brand, p.compatibility, p.category].filter(Boolean).join(' · '))}</div></div>
-          <div class="num" style="font-size:1.25rem;font-weight:800;white-space:nowrap">${naira(N(p.retail_price))}</div></div>
+          <div class="num" style="font-size:1.25rem;font-weight:800;white-space:nowrap">${naira(sellPriceOf(p.id) || N(p.retail_price))}</div></div>
         <div class="row wrap" style="margin-top:10px;gap:6px">${avail}${shelf ? `<span class="pill grey">Shelf ${esc(shelf)}</span>` : ''}</div>
         ${p.track_stock !== false && other.length ? `<div class="tiny" style="margin-top:8px;color:var(--info);font-weight:700">Also at: ${other.map((x) => `${esc(x.name)} (${x.q})`).join(', ')}</div>` : ''}
       </div>`;

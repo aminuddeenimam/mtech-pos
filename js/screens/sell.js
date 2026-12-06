@@ -1,7 +1,7 @@
 // SELL — fast checkout that works offline
 import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, int, toast, modal, confirmBox, debounce, colorFor, initials, confetti, emptyState, uid } from '../util.js';
-import { S, on, productList, customerList, qtyOf, recordSale, addCustomer, setting, isManager, findCustomer } from '../store.js';
+import { S, on, productList, customerList, qtyOf, recordSale, addCustomer, setting, isManager, isOwner, sellPriceOf, findCustomer } from '../store.js';
 import { printReceipt, printInvoice, receiptText, shareWhatsApp } from '../print.js';
 import { pickCustomer, customerForm } from './customers.js';
 
@@ -14,19 +14,21 @@ function elsewhere(p) {
     .map((x) => `${x.q} at ${x.l.name.replace(/^M-Tech /, '')}`);
 }
 let cart;
-const newCart = () => ({ lines: [], customer: null, priceLevel: 'retail', discount: 0, note: '' });
+const newCart = () => ({ lines: [], customer: null, priceLevel: 'retail', priceMode: 'selling', discount: 0, note: '' });
+// Selling price = this branch's own price for the item (incl. mark-up); falls back to the owner's price when not set
+const retailOf = (p) => (cart && cart.priceMode === 'owner' ? 0 : sellPriceOf(p.id)) || N(p.retail_price);
 
 function priceFor(p, level) {
   if (level === 'wholesale' && N(p.wholesale_price) > 0) return N(p.wholesale_price);
-  if (N(p.wholesale_min_qty) > 0 && N(p.wholesale_price) > 0) return N(p.retail_price); // qty rule applied per line
-  return N(p.retail_price);
+  if (N(p.wholesale_min_qty) > 0 && N(p.wholesale_price) > 0) return retailOf(p); // qty rule applied per line
+  return retailOf(p);
 }
 function linePrice(l) {
   if (l.manualPrice) return l.unitPrice;
   const p = l.product;
   if (cart.priceLevel === 'wholesale' && N(p.wholesale_price) > 0) return N(p.wholesale_price);
   if (N(p.wholesale_min_qty) > 0 && l.qty >= N(p.wholesale_min_qty) && N(p.wholesale_price) > 0) return N(p.wholesale_price);
-  return N(p.retail_price);
+  return retailOf(p);
 }
 function listPrice(l) { // owner's set price for this line (for the mark-up report)
   const p = l.product; if (!p.id) return l.unitPrice;
@@ -176,6 +178,7 @@ export async function render(root) {
           </button>
           <div class="tabs" id="level"><button data-l="retail" class="${cart.priceLevel === 'retail' ? 'on' : ''}">Retail</button><button data-l="wholesale" class="${cart.priceLevel === 'wholesale' ? 'on' : ''}">Wholesale</button></div>
         </div>
+        ${!isOwner() && cart.priceLevel === 'retail' ? `<div class="tabs full" id="pmode" style="margin-top:8px"><button data-m="selling" class="${cart.priceMode !== 'owner' ? 'on' : ''}" style="flex:1">Selling price</button><button data-m="owner" class="${cart.priceMode === 'owner' ? 'on' : ''}" style="flex:1">Owner's price</button></div>` : ''}
       </div>
       <div class="cart-lines" id="lines">
         ${cart.lines.length ? cart.lines.map((l, i) => {
@@ -204,6 +207,7 @@ export async function render(root) {
       if (picked) { cart.customer = picked; cart.discountTouched = false; if (picked.type === 'wholesale') cart.priceLevel = 'wholesale'; reprice(); }
     };
     $('#level', cartEl).onclick = (e) => { const b = e.target.closest('button'); if (!b) return; cart.priceLevel = b.dataset.l; reprice(); drawGrid(); };
+    const pm = $('#pmode', cartEl); if (pm) pm.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; cart.priceMode = b.dataset.m; cart.lines.forEach((l) => { l.manualPrice = false; }); reprice(); drawGrid(); };
     $('#clear', cartEl).onclick = async () => { if (await confirmBox('Clear this sale?', 'All items will be removed from the cart.', { ok: 'Clear', danger: true })) { cart = newCart(); drawCart(); drawGrid(); } };
     $('#hold', cartEl).onclick = () => {
       const h = JSON.parse(localStorage.getItem(HELD_KEY) || '[]');
@@ -240,9 +244,10 @@ export async function render(root) {
         <label class="field"><span>Discount on this line (₦)</span><input class="input big" id="el-d" type="number" min="0" inputmode="decimal" value="${N(l.discount) || ''}"></label></div>
         ${l.product.id ? `<div class="card tight flat" style="margin-top:12px;background:var(--input)">
           <div class="row between small"><span class="muted">Owner's price</span><b>${naira(lp)}</b></div>
+          ${l.product.id && sellPriceOf(l.product.id) ? `<div class="row between small"><span class="muted">This branch's selling price</span><b style="color:var(--ok)">${naira(sellPriceOf(l.product.id))}</b></div>` : ''}
           ${N(l.product.wholesale_price) ? `<div class="row between small"><span class="muted">Wholesale price</span><b>${naira(l.product.wholesale_price)}</b></div>` : ''}
           <div class="row between small" style="margin-top:4px"><span class="muted">Mark-up per item</span><b id="el-mk">—</b></div></div>` : ''}`,
-      foot: `${l.manualPrice ? '<button class="btn" id="el-reset">Use owner\'s price</button>' : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="el-ok">Apply</button>`,
+      foot: `${l.manualPrice ? '<button class="btn" id="el-reset">Use normal price</button>' : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="el-ok">Apply</button>`,
       onOpen: (m, close) => {
         const p = m.querySelector('#el-p'); const mk = m.querySelector('#el-mk');
         const upd = () => { if (!mk) return; const d = N(p.value) - lp; mk.textContent = `${d > 0 ? '+' : ''}${naira(d)}`; mk.style.color = d > 0 ? 'var(--gold)' : d < 0 ? 'var(--bad)' : ''; };

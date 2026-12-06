@@ -1,7 +1,8 @@
 // STOCK — products, prices, stock per branch, adjustments, history, import/export
 import { icon } from '../icons.js';
-import { $, $$, esc, naira, N, int, toast, modal, debounce, emptyState, fmtDateTime, downloadCSV, parseCSV, colorFor, initials, animateCounts, compact } from '../util.js';
-import { S, on, productList, qtyOf, stockRow, isManager, post, put, del, get, refresh, branchName } from '../store.js';
+import { $, $$, esc, naira, N, int, toast, modal, confirmBox, debounce, emptyState, fmtDateTime, downloadCSV, parseCSV, colorFor, initials, animateCounts, compact } from '../util.js';
+import { S, on, productList, qtyOf, stockRow, isManager, isOwner, isBranchManager, sellPriceOf, post, put, del, get, refresh, branchName } from '../store.js';
+const seesSell = () => !isOwner(); // a branch's selling prices are private to that branch
 import { scanWithCamera } from './sell.js';
 import { printStockList } from '../print.js';
 
@@ -20,9 +21,10 @@ export async function render(root) {
         ${isManager() ? `<button class="btn" id="imp">${icon('upload')}Import</button>` : ''}
         <button class="btn" id="pdf">${icon('print')}Print / PDF</button>
         <button class="btn hide-sm" id="exp">${icon('download')}Export</button>
+        ${isBranchManager() ? `<button class="btn" id="spf">${icon('tag')}Selling prices</button>` : ''}
         ${isManager() ? `<button class="btn primary" id="add">${icon('plus')}New product</button>` : ''}
       </div>
-      <div class="table-wrap"><table class="t responsive"><thead><tr><th>Product</th><th class="hide-sm">Category</th>${isManager() ? '<th class="num hide-sm">Cost</th>' : ''}<th class="num">Owner's price</th><th class="num hide-sm">Wholesale</th><th class="num">In stock</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div class="table-wrap"><table class="t responsive"><thead><tr><th>Product</th><th class="hide-sm">Category</th>${isManager() ? '<th class="num hide-sm">Cost</th>' : ''}<th class="num">Owner's price</th>${seesSell() ? '<th class="num">Selling price</th>' : ''}<th class="num hide-sm">Wholesale</th><th class="num">In stock</th></tr></thead><tbody id="rows"></tbody></table></div>
       <div class="muted small center" id="more" style="margin-top:10px"></div>
     </div>`;
 
@@ -66,9 +68,10 @@ export async function render(root) {
         <td class="hide-sm"><span class="pill grey">${esc(p.category)}</span></td>
         ${isManager() ? `<td class="num hide-sm">${naira(p.cost_price)}${margin !== null ? `<div class="tiny" style="color:${margin < 10 ? 'var(--bad)' : 'var(--ok)'}">${margin}% margin</div>` : ''}</td>` : ''}
         <td class="num"><b>${naira(p.retail_price)}</b></td>
+        ${seesSell() ? `<td class="num">${sellPriceOf(p.id) ? `<b style="color:var(--ok)">${naira(sellPriceOf(p.id))}</b>` : '<span class="tiny muted">same</span>'}</td>` : ''}
         <td class="num hide-sm">${N(p.wholesale_price) ? naira(p.wholesale_price) : '—'}</td>
         <td class="num">${tracked ? `<span class="pill ${qty <= 0 ? 'bad' : qty <= rp ? 'warn' : 'ok'}">${int(qty)} ${esc(p.unit || '')}</span>` : '<span class="pill info">service</span>'}</td></tr>`;
-    }).join('') : `<tr><td colspan="6">${emptyState('box', productList().length ? 'Nothing matches' : 'No products yet', productList().length ? '' : 'Add products one by one, or import your Excel list.')}</td></tr>`;
+    }).join('') : `<tr><td colspan="8">${emptyState('box', productList().length ? 'Nothing matches' : 'No products yet', productList().length ? '' : 'Add products one by one, or import your Excel list.')}</td></tr>`;
     $('#more', root).textContent = list.length > 300 ? `Showing 300 of ${list.length}. Search to narrow down.` : `${list.length} product${list.length === 1 ? '' : 's'}`;
   }
   $('#f', root).onclick = (e) => { const b = e.target.closest('button'); if (!b) return; filter = b.dataset.f; $$('#f button', root).forEach((x) => x.classList.toggle('on', x === b)); rows(); };
@@ -79,6 +82,7 @@ export async function render(root) {
   $('#exp', root).onclick = () => downloadCSV('mtech-stock.csv', [['Name', 'Category', 'Brand', 'Compatibility', 'Barcode', 'SKU', ...(isManager() ? ['Cost price'] : []), 'Owner price', 'Wholesale price', 'Qty', 'Reorder point'],
     ...productList().map((p) => [p.name, p.category, p.brand, p.compatibility, p.barcode, p.sku, ...(isManager() ? [N(p.cost_price)] : []), N(p.retail_price), N(p.wholesale_price), qtyOf(p.id), N(stockRow(p.id).reorder_point)])]);
   if (isManager()) { $('#add', root).onclick = () => productForm(); $('#imp', root).onclick = importDialog; }
+  if (isBranchManager()) $('#spf', root).onclick = fillSellPrices;
   $('#pdf', root).onclick = () => printDialog(cat);
   kpis(); rows();
   const off = on((w) => { if (w === 'data' || w === 'branch') { kpis(); rows(); } });
@@ -94,7 +98,7 @@ export async function openProduct(p) {
     title: esc(p.name), size: 'wide',
     body: `<div class="grid g4 keep2" style="margin-bottom:14px">
         <div class="card tight stat"><div class="lbl">In stock here</div><div class="val num">${p.track_stock === false ? '—' : int(qtyOf(p.id))}</div><div class="tiny muted">Reorder at ${N(sr.reorder_point)}${sr.shelf ? ' · shelf ' + esc(sr.shelf) : ''}</div></div>
-        <div class="card tight stat"><div class="lbl">Owner's price</div><div class="val num" style="font-size:1.3rem">${naira(p.retail_price)}</div></div>
+        <div class="card tight stat"><div class="lbl">Owner's price</div><div class="val num" style="font-size:1.3rem">${naira(p.retail_price)}</div>${seesSell() ? `<div class="tiny" style="color:var(--ok);font-weight:700">Selling here: ${sellPriceOf(p.id) ? naira(sellPriceOf(p.id)) : 'same'}</div>` : ''}</div>
         <div class="card tight stat"><div class="lbl">Wholesale</div><div class="val num" style="font-size:1.3rem">${N(p.wholesale_price) ? naira(p.wholesale_price) : '—'}</div>${N(p.wholesale_min_qty) ? `<div class="tiny muted">from ${p.wholesale_min_qty} pcs</div>` : ''}</div>
         ${isManager() ? `<div class="card tight stat"><div class="lbl">Cost (average)</div><div class="val num" style="font-size:1.3rem">${naira(p.cost_price)}</div></div>` : '<div></div>'}
       </div>
@@ -103,11 +107,13 @@ export async function openProduct(p) {
       <div class="underline-tabs"><button class="on">Stock history</button></div>
       <div id="hist"><div class="skel" style="height:120px"></div></div>`,
     foot: `${p.track_stock !== false ? `<button class="btn" id="pa-in">${icon('plus')}Restock</button>${isManager() ? `<button class="btn" id="pa-adj">${icon('edit')}Adjust / write off</button>` : ''}` : ''}
+      ${isBranchManager() ? `<button class="btn" id="pa-sp">${icon('tag')}Selling price</button>` : ''}
       ${isManager() ? `<button class="btn primary" id="pa-edit">${icon('edit')}Edit product</button>` : ''}`,
     onOpen: async (m, close) => {
       const a = m.querySelector('#pa-in'); if (a) a.onclick = () => { close(); adjustDialog(p, 'restock'); };
       const b = m.querySelector('#pa-adj'); if (b) b.onclick = () => { close(); adjustDialog(p, 'correction'); };
       const c = m.querySelector('#pa-edit'); if (c) c.onclick = () => { close(); productForm(p); };
+      const sp = m.querySelector('#pa-sp'); if (sp) sp.onclick = () => { close(); sellPriceDialog(p); };
       try {
         const h = await get(`/products/${p.id}/history`);
         m.querySelector('#hist').innerHTML = h.movements.length ? `<div class="small muted" style="margin-bottom:8px">Sold here in total: <b>${int(h.totals.sold_qty)}</b> · ${naira(h.totals.revenue)}</div>
@@ -311,6 +317,61 @@ function printDialog(currentCat) {
         close();
         printStockList(rows, { branch: branchName(loc) + (c ? ' · ' + c : ''), showCost: !!(costEl && costEl.checked), title: m.querySelector('#sp-t').value || 'Stock list' });
       };
+    },
+  });
+}
+
+// ---- This branch's selling price for one item (manager) ----
+export function sellPriceDialog(p) {
+  const cur = sellPriceOf(p.id);
+  modal({
+    title: `Selling price — ${esc(p.name)}`,
+    body: `<p class="small muted" style="margin-top:0">The price this branch sells at, including its mark-up. Leave empty to sell at the owner's price. Only this branch sees it.</p>
+      <div class="row between small" style="margin-bottom:10px"><span class="muted">Owner's price</span><b>${naira(p.retail_price)}</b></div>
+      <label class="field"><span>Selling price at ${esc(branchName(S.branchId))} (₦)</span><input class="input big" id="sp-v" type="number" min="0" inputmode="decimal" value="${cur || ''}" placeholder="${N(p.retail_price)}"></label>
+      <div class="small" id="sp-mk" style="margin-top:8px"></div>`,
+    foot: `${cur ? '<button class="btn" id="sp-clear">Use owner\'s price</button>' : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="sp-ok">Save</button>`,
+    onOpen: (m, close) => {
+      const inp = m.querySelector('#sp-v');
+      const show = () => { const v = N(inp.value); const d = v - N(p.retail_price); m.querySelector('#sp-mk').innerHTML = v ? `Mark-up: <b style="color:${d >= 0 ? 'var(--ok)' : 'var(--bad)'}">${d >= 0 ? '+' : ''}${naira(d)}</b> per item` : ''; };
+      inp.oninput = show; show(); setTimeout(() => inp.focus(), 50);
+      const save = async (price) => {
+        try { await put('/stock/sell-price', { productId: p.id, price }); toast('Selling price saved', 'ok'); close(); await refresh(); }
+        catch (e) { toast(e.message, 'bad'); }
+      };
+      m.querySelector('#sp-ok').onclick = () => save(inp.value ? N(inp.value) : null);
+      const c = m.querySelector('#sp-clear'); if (c) c.onclick = () => save(null);
+    },
+  });
+}
+
+// ---- Fill many selling prices at once (manager) ----
+function fillSellPrices() {
+  const set = productList().filter((p) => sellPriceOf(p.id)).length;
+  modal({
+    title: 'Selling prices for this branch',
+    body: `<p class="small muted" style="margin-top:0">Set this branch's selling price for many items at once from the owner's price. You can still change any single item afterwards (open the item → Selling price). ${set} of ${productList().length} items already have a selling price.</p>
+      <div class="tabs" id="sf-mode" style="margin-bottom:12px"><button data-m="percent" class="on">Owner's price + %</button><button data-m="amount">Owner's price + ₦</button></div>
+      <div class="form-grid">
+        <label class="field"><span id="sf-l">Mark-up (%)</span><input class="input big" id="sf-v" type="number" min="0" inputmode="decimal" value="10"></label>
+        <label class="field"><span>Round up to</span><select class="input" id="sf-r"><option value="0">No rounding</option><option value="10">₦10</option><option value="50" selected>₦50</option><option value="100">₦100</option><option value="500">₦500</option></select></label>
+        <label class="check full"><input type="checkbox" id="sf-e" checked> Only items without a selling price (keep the ones already set)</label>
+      </div>
+      <div class="card tight flat small" id="sf-ex" style="background:var(--input);margin-top:12px"></div>`,
+    foot: `${set ? '<button class="btn danger" id="sf-clear">Clear all</button>' : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="sf-ok">Apply</button>`,
+    onOpen: (m, close) => {
+      let mode = 'percent';
+      const g = (s) => m.querySelector(s);
+      const calc = (price) => { const v = N(g('#sf-v').value); const r = Number(g('#sf-r').value); const raw = mode === 'percent' ? price * (1 + v / 100) : price + v; return r ? Math.ceil(raw / r) * r : Math.round(raw); };
+      const ex = () => { const p = productList().find((x) => N(x.retail_price) > 0); g('#sf-ex').innerHTML = p ? `Example: <b>${esc(p.name)}</b> — owner's price ${naira(p.retail_price)} → selling price <b style="color:var(--ok)">${naira(calc(N(p.retail_price)))}</b>` : ''; };
+      g('#sf-mode').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.m; g('#sf-mode').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); g('#sf-l').textContent = mode === 'percent' ? 'Mark-up (%)' : 'Mark-up (₦ per item)'; g('#sf-v').value = mode === 'percent' ? 10 : 500; ex(); };
+      m.oninput = ex; m.onchange = ex; ex();
+      const run = async (body) => {
+        try { const r = await post('/stock/sell-prices/fill', body); toast(body.mode === 'clear' ? `Cleared ${r.count} selling prices` : `Selling price set for ${r.count} items`, 'ok'); close(); await refresh(); }
+        catch (e) { toast(e.message, 'bad'); }
+      };
+      g('#sf-ok').onclick = () => run({ mode, value: N(g('#sf-v').value), roundTo: Number(g('#sf-r').value), onlyEmpty: g('#sf-e').checked });
+      const c = g('#sf-clear'); if (c) c.onclick = async () => { if (await confirmBox('Clear selling prices', 'Every item at this branch goes back to the owner\'s price.', { ok: 'Clear all', danger: true })) run({ mode: 'clear' }); };
     },
   });
 }
