@@ -1,6 +1,6 @@
 // SETTINGS — account, staff, branches, business & receipt, sales rules, sync centre, activity log
 import { icon } from '../icons.js';
-import { $, $$, esc, toast, modal, emptyState, fmtDateTime, N, initials, naira, ago } from '../util.js';
+import { $, $$, esc, toast, modal, confirmBox, emptyState, fmtDateTime, N, initials, naira, ago } from '../util.js';
 import { S, isOwner, isManager, get, post, put, refresh, failedOps, retryFailed, discardOp, syncNow, branchName, resetDevice } from '../store.js';
 import { api } from '../api.js';
 import { saveTextFile } from '../native.js';
@@ -161,7 +161,7 @@ export async function render(root) {
 
   function reset() {
     const PARTS = [
-      ['stock', 'Stock quantities → 0', 'Keeps your products and prices; every quantity becomes zero (e.g. before loading a new closing stock).'],
+      ['stock', 'Quantities only → 0 (keep items)', 'Keeps every item, model and price; only the quantity becomes zero (e.g. before loading a new closing stock).'],
       ['sales', 'Sales, payments, till days & expenses', 'Deletes every sale and payment. Customer balances go back to ₦0.'],
       ['customers', 'Customers', 'Deletes all customers (and their sales).'],
       ['products', 'Products', 'Deletes all products with their stock and history (and sales, orders, transfers, stock takes).'],
@@ -201,7 +201,7 @@ export async function render(root) {
     $('#rs-go', body).onclick = async () => {
       const all = $('#rs-all', body).checked; const parts = all ? 'everything' : checks();
       const what = all ? 'EVERYTHING (products, stock, customers, sales, orders…)' : PARTS.filter(([k]) => parts.includes(k)).map(([, l]) => l).join(', ');
-      if (!confirm(`Last chance: delete ${what}? This cannot be undone.`)) return;
+      if (!(await confirmBox('Last chance', `Reset ${esc(what)}? This cannot be undone.`, { ok: 'Yes, reset', danger: true }))) return;
       const btn = $('#rs-go', body); btn.disabled = true; btn.textContent = 'Resetting…';
       try {
         const r = await api('/admin/reset', { method: 'POST', body: { parts, confirm: 'RESET', password: $('#rs-pw', body).value, locationId: Number($('#rs-branch', body).value) || undefined }, timeout: 120000 });
