@@ -145,7 +145,33 @@ export async function render(root) {
       Keep it on your phone, computer or Google Drive. Do it at least once a week.</p>
       <div class="due-box ${last ? 'ok' : 'credit'}" style="margin:12px 0">${last ? `Last backup: ${fmtDateTime(last)}` : 'No backup downloaded on this device yet'}</div>
       <button class="btn primary lg" id="bk">${icon('download')}Download full backup</button>
-      <p class="small muted" id="bk-info"></p>`;
+      <p class="small muted" id="bk-info"></p>
+      <h3 style="margin-top:22px">${icon('shield').replace('<svg', '<svg style="width:18px;height:18px;vertical-align:-3px"')} Automatic backups on the server</h3>
+      <p class="small muted" style="margin-top:-6px">Saved by themselves: <b>every day</b>, and <b>before every reset</b>. The last 30 daily backups are kept. Tap one to download it.</p>
+      <div class="row" style="margin-bottom:10px"><button class="btn sm" id="bk-now">${icon('shield')}Back up on the server now</button></div>
+      <div id="bk-list" class="list"><div class="skel" style="height:60px"></div></div>`;
+    const KIND = { daily: ['Daily', 'info'], reset: ['Before reset', 'warn'], manual: ['By hand', 'ok'] };
+    const drawList = async () => {
+      try {
+        const { backups } = await api('/backups');
+        $('#bk-list', body).innerHTML = backups.length ? backups.map((b) => `<div class="li click" data-bk="${b.id}"><span class="pill ${KIND[b.kind][1]}">${KIND[b.kind][0]}</span>
+          <div class="grow"><b class="small">${fmtDateTime(b.created_at)}</b><div class="tiny muted">${esc(b.note || '')} · ${(b.counts && b.counts.products) || 0} products, ${(b.counts && b.counts.sales_v2) || 0} sales, ${(b.counts && b.counts.customers) || 0} customers · ${Math.max(1, Math.round(b.bytes / 1024))} KB</div></div>
+          ${icon('download')}</div>`).join('') : '<p class="small muted">The first automatic backup is saved within the hour.</p>';
+        $('#bk-list', body).querySelectorAll('.li > svg').forEach((s) => { s.style.width = '18px'; s.style.height = '18px'; });
+      } catch (e) { $('#bk-list', body).innerHTML = `<p class="small muted">${esc(e.message)}</p>`; }
+    };
+    $('#bk-list', body).onclick = async (e) => {
+      const li = e.target.closest('[data-bk]'); if (!li) return;
+      try {
+        toast('Preparing the backup…');
+        const data = await api(`/backups/${li.dataset.bk}`, { timeout: 120000 });
+        const d = new Date(data.createdAt);
+        saveTextFile(`mtech-pos-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`, JSON.stringify(data), 'application/json');
+        toast('Backup downloaded', 'ok');
+      } catch (er) { toast(er.message, 'bad'); }
+    };
+    $('#bk-now', body).onclick = async () => { try { await api('/backups', { method: 'POST', body: { note: 'Saved by hand' } }); toast('Backup saved on the server', 'ok'); drawList(); } catch (er) { toast(er.message, 'bad'); } };
+    drawList();
     $('#bk', body).onclick = async () => {
       const btn = $('#bk', body); btn.disabled = true; btn.textContent = 'Preparing…';
       try {
@@ -177,10 +203,10 @@ export async function render(root) {
         <label class="check"><input type="checkbox" id="rs-all"><b style="color:var(--bad)">Everything above (start completely fresh)</b></label></div>
       <label class="field" id="rs-branch-f" style="margin-top:12px;max-width:360px"><span>Stock reset for</span><select class="input" id="rs-branch"><option value="">All branches</option>${S.locations.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></label>
       <div class="card tight flat" style="background:var(--input);margin-top:16px">
-        <b>Step 1 — download a backup first</b><p class="small muted" style="margin:4px 0 10px">So you can always see what was there before.</p>
-        <button class="btn" id="rs-bk">${icon('download')}Download backup</button> <span class="small" id="rs-bk-ok"></span></div>
+        <b>${icon('shield').replace('<svg', '<svg style="width:16px;height:16px;vertical-align:-3px"')} Automatic backup</b><p class="small muted" style="margin:4px 0 10px">Before anything is deleted, a full backup is saved on the server automatically. You can download it any time from <b>Settings → Backup</b>. You can also keep a copy on this device now (optional).</p>
+        <button class="btn" id="rs-bk">${icon('download')}Also download a copy</button> <span class="small" id="rs-bk-ok"></span></div>
       <div class="card tight flat" style="background:var(--bad-soft);margin-top:12px">
-        <b>Step 2 — confirm</b><div class="form-grid" style="margin-top:8px">
+        <b>Confirm</b><div class="form-grid" style="margin-top:8px">
         <label class="field"><span>Type RESET</span><input class="input" id="rs-word" autocomplete="off" placeholder="RESET"></label>
         <label class="field"><span>Your password</span><input class="input" id="rs-pw" type="password" autocomplete="current-password"></label></div>
         <button class="btn danger lg" id="rs-go" style="margin-top:12px">${icon('trash')}Reset now</button>
@@ -194,7 +220,6 @@ export async function render(root) {
     // What still needs doing before the reset can run (shown instead of a silently greyed-out button)
     const missing = () => {
       if (!checks().length && !$('#rs-all', body).checked) return 'Tick what you want to reset (e.g. "Quantities only").';
-      if (!backedUp) return 'Step 1: tap "Download backup" first and wait for "Backup downloaded".';
       if ($('#rs-word', body).value.trim().toUpperCase() !== 'RESET') return 'Type the word RESET in the box.';
       if (!$('#rs-pw', body).value) return 'Enter your password.';
       return '';
@@ -219,7 +244,7 @@ export async function render(root) {
       try {
         const r = await api('/admin/reset', { method: 'POST', body: { parts, confirm: 'RESET', password: $('#rs-pw', body).value, locationId: Number($('#rs-branch', body).value) || undefined }, timeout: 120000 });
         await resetDevice();
-        toast(r.done && r.done.stockZeroed !== undefined ? `Reset done — ${r.done.stockZeroed} quantities set to 0` : 'Reset done', 'ok'); reset();
+        toast(`${r.done && r.done.stockZeroed !== undefined ? `Reset done — ${r.done.stockZeroed} quantities set to 0` : 'Reset done'}. A backup was saved first (Settings → Backup).`, 'ok'); reset();
       } catch (e) { say('Not reset: ' + e.message); toast(e.message, 'bad'); btn.disabled = false; btn.innerHTML = `${icon('trash')}Reset now`; }
     };
   }

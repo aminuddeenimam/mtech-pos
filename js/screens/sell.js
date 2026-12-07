@@ -164,6 +164,7 @@ export async function render(root) {
     const t = totals();
     const c = cart.customer;
     const held = JSON.parse(localStorage.getItem(HELD_KEY) || '[]');
+    window.__mtechCartBusy = cart.lines.length > 0; // automatic updates wait until the sale is finished
     cartEl.innerHTML = `
       <div class="cart-head" id="cart-head">
         <div class="row between">

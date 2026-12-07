@@ -59,9 +59,9 @@ function renderLogin() {
       <div class="crest"><img src="icons/crest.png" alt="M-Tech"></div>
       <h1>M-Tech POS</h1>
       <p class="sub">M-Tech General Merchandise</p>
-      <form id="login-form" class="col" autocomplete="on">
-        <label class="field"><span>Username</span><input class="input" id="lu" autocomplete="username" autocapitalize="none" required></label>
-        <label class="field"><span>Password</span><input class="input" id="lp" type="password" autocomplete="current-password" required></label>
+      <form id="login-form" class="col" autocomplete="off">
+        <label class="field"><span>Username</span><input class="input" id="lu" name="mtech-u-${Date.now()}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+        <label class="field"><span>Password</span><input class="input" id="lp" name="mtech-p-${Date.now()}" type="password" autocomplete="off" required></label>
         <div id="login-err" class="small" style="color:var(--bad);min-height:18px"></div>
         <button class="btn primary lg block" id="login-btn" type="submit">Sign in</button>
         <div class="row between small muted" style="margin-top:6px">
@@ -80,6 +80,7 @@ function renderLogin() {
     try {
       const pw = $('#lp').value;
       await login($('#lu').value.trim(), pw);
+      $('#lp').value = ''; $('#lu').value = ''; // nothing left behind for the browser to offer to save
       renderShell(); go(location.hash.slice(2) || home());
       toast(`${greeting()}, ${S.user.name.split(' ')[0]}!`, 'ok');
       if (pw === 'changeme123') forceNewPassword(pw);
@@ -257,11 +258,24 @@ export async function go(route) {
   }
 }
 
+// AUTOMATIC UPDATES: a new version installs by itself at a quiet moment —
+// never during a sale, while a window is open or while someone is typing. The sign-in survives the reload.
+const quiet = () => !document.querySelector('.overlay') && !window.__mtechCartBusy && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+let updTimer = null;
 window.addEventListener('mtech:update', () => {
+  if (updTimer) return;
+  const tryNow = () => {
+    if (!quiet() && S.user) return false;
+    toast('Updating M-Tech POS to the newest version…', 'ok');
+    setTimeout(() => location.reload(), 1200);
+    return true;
+  };
+  if (tryNow()) return;
+  updTimer = setInterval(() => { if (tryNow()) clearInterval(updTimer); }, 15000);
   if (document.getElementById('upd-bar')) return;
   const bar = document.createElement('div');
   bar.id = 'upd-bar'; bar.className = 'toast'; bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:96;gap:12px';
-  bar.innerHTML = `${icon('sparkles')}<span>A new version of M-Tech POS is ready</span><button class="btn gold sm" id="upd-go">Update now</button>`;
+  bar.innerHTML = `${icon('sparkles')}<span>New version ready — it installs by itself when you finish</span><button class="btn gold sm" id="upd-go">Update now</button>`;
   bar.querySelector('svg').style.cssText = 'width:18px;height:18px';
   document.body.appendChild(bar);
   bar.querySelector('#upd-go').onclick = () => location.reload();

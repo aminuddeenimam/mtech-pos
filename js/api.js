@@ -2,9 +2,14 @@
 // localStorage 'mtech_api' lets a test copy point at a test server
 export const API_BASE = (typeof localStorage !== 'undefined' && localStorage.getItem('mtech_api')) || 'https://mtech-pos-server.onrender.com/api';
 
+// The sign-in is never saved: it lives only while the app / browser window is open.
+// Closing the app, closing the website or signing out means username + password again.
 const TOKEN_KEY = 'mtech_token_v2';
-export const getToken = () => localStorage.getItem(TOKEN_KEY);
-export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
+try { ['mtech_token_v2', 'mtech_token', 'mtech_user'].forEach((k) => localStorage.removeItem(k)); } catch { /* storage blocked */ } // forget logins saved by older versions
+const store = () => { try { return window.sessionStorage; } catch { return null; } };
+let memToken = null;
+export const getToken = () => { const s = store(); return (s && s.getItem(TOKEN_KEY)) || memToken; };
+export const setToken = (t) => { memToken = t || null; const s = store(); if (s) { if (t) s.setItem(TOKEN_KEY, t); else s.removeItem(TOKEN_KEY); } };
 
 export class ApiError extends Error {
   constructor(message, status, offline = false) { super(message); this.status = status; this.offline = offline; }
