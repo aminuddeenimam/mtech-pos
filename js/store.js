@@ -87,9 +87,16 @@ export async function boot() {
 
 export async function login(username, password) {
   const data = await api('/auth/login', { method: 'POST', body: { username, password } });
+  setToken(data.token);
+  S.user = data.user;
+  // someone whose password was set by another person must choose their own before anything else (server enforces it)
+  if (data.mustChangePassword) return { ...data.user, mustChange: true };
+  return afterLogin(data.user);
+}
+export async function afterLogin(user) {
+  const data = { user };
   const prev = await idb.get('kv', 'user');
   if (prev && prev.id !== data.user.id) { await idb.wipe(); resetMemory(); }
-  setToken(data.token);
   S.user = data.user;
   await idb.put('kv', data.user, 'user');
   if (data.user.role !== 'owner') S.branchId = data.user.locationId;
@@ -108,6 +115,7 @@ function resetMemory() {
 
 export async function logout(force = false) {
   if (!force && S.outbox.length) throw new Error(`${S.outbox.length} item(s) are still waiting to be sent. Connect to the internet first.`);
+  try { await api('/auth/logout', { method: 'POST', timeout: 8000 }); } catch { /* offline: the sign-in still expires on its own */ }
   setToken(null);
   S.user = null;
   await idb.del('kv', 'user');

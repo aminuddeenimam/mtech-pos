@@ -34,7 +34,8 @@ export async function api(path, { method = 'GET', body, timeout = 45000 } = {}) 
   let data = {};
   try { data = await res.json(); } catch { /* empty */ }
   if (!res.ok) {
-    if (res.status === 401 && getToken() && !path.startsWith('/auth/login')) window.dispatchEvent(new Event('mtech:logout'));
+    if (res.status === 401 && getToken() && !path.startsWith('/auth/login') && !path.startsWith('/auth/logout')) window.dispatchEvent(new Event('mtech:logout'));
+    if (res.status === 403 && data.code === 'MUST_CHANGE_PASSWORD' && getToken()) window.dispatchEvent(new Event('mtech:logout')); // sign in again → choose a password
     throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
   }
   return data;

@@ -1,7 +1,7 @@
 // App shell: sign-in, sidebar, top bar, routing between screens
 import { icon } from './icons.js';
 import { $, $$, esc, toast, initials, greeting, modal, confirmBox, fmtDateTime } from './util.js';
-import { S, on, boot, login, logout, isOwner, isManager, isViewer, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI, pollNotes, readNotes } from './store.js';
+import { S, on, boot, login, afterLogin, logout, isOwner, isManager, isViewer, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI, pollNotes, readNotes } from './store.js';
 import { openAI } from './screens/ai.js';
 import { api } from './api.js';
 
@@ -79,11 +79,14 @@ function renderLogin() {
     const slow = setTimeout(() => { btn.textContent = 'Waking up the server… (up to a minute)'; }, 5000);
     try {
       const pw = $('#lp').value;
-      await login($('#lu').value.trim(), pw);
+      const u = await login($('#lu').value.trim(), pw);
       $('#lp').value = ''; $('#lu').value = ''; // nothing left behind for the browser to offer to save
-      renderShell(); go(location.hash.slice(2) || home());
-      toast(`${greeting()}, ${S.user.name.split(' ')[0]}!`, 'ok');
-      if (pw === 'changeme123') forceNewPassword(pw);
+      const enter = () => { renderShell(); go(location.hash.slice(2) || home()); toast(`${greeting()}, ${S.user.name.split(' ')[0]}!`, 'ok'); };
+      if (u.mustChange) {
+        forceNewPassword(pw, async () => { await afterLogin(S.user); S.user.mustChangePassword = false; enter(); });
+        return;
+      }
+      enter();
     } catch (ex) {
       err.textContent = ex.message;
       $('.login .card').animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(0)' }], { duration: 300 });
@@ -92,10 +95,10 @@ function renderLogin() {
 }
 
 // Anyone still on the starting password must choose a new one
-function forceNewPassword(current) {
+function forceNewPassword(current, onDone) {
   modal({
     title: 'Choose your own password', dismissable: false,
-    body: `<p class="small muted" style="margin-top:0">You signed in with the starting password. For safety, choose a new one now (at least 6 characters). Don't share it.</p>
+    body: `<p class="small muted" style="margin-top:0">This password was set by someone else. For your safety, choose your own now: <b>at least 8 characters, with letters and numbers</b>. Don't share it with anyone.</p>
       <div class="col"><label class="field"><span>New password</span><input class="input" type="password" id="fp1" autocomplete="new-password"></label>
       <label class="field"><span>Repeat new password</span><input class="input" type="password" id="fp2" autocomplete="new-password"></label></div>`,
     foot: '<button class="btn primary" id="fp-ok">Save new password</button>',
@@ -103,10 +106,10 @@ function forceNewPassword(current) {
       m.querySelector('.x').classList.add('hide');
       m.querySelector('#fp-ok').onclick = async () => {
         const a = m.querySelector('#fp1').value; const b = m.querySelector('#fp2').value;
-        if (a.length < 6) return toast('At least 6 characters', 'bad');
+        if (a.length < 8 || !/[a-zA-Z]/.test(a) || !/[0-9]/.test(a)) return toast('At least 8 characters, with letters and numbers', 'bad');
         if (a !== b) return toast('The two passwords do not match', 'bad');
         if (a === current) return toast('Choose a different password', 'bad');
-        try { await api('/auth/change-password', { method: 'POST', body: { currentPassword: current, newPassword: a } }); toast('Password changed', 'ok'); close(); }
+        try { await api('/auth/change-password', { method: 'POST', body: { currentPassword: current, newPassword: a } }); toast('Password changed', 'ok'); close(); if (onDone) await onDone(); }
         catch (e) { toast(e.message, 'bad'); }
       };
     },
@@ -282,7 +285,12 @@ window.addEventListener('mtech:update', () => {
 });
 
 window.addEventListener('hashchange', () => { if (S.user) go(location.hash.slice(2) || home()); });
-window.addEventListener('mtech:logout', () => { logout(true).then(renderLogin); toast('Please sign in again', 'bad'); });
+let loggingOut = false;
+window.addEventListener('mtech:logout', () => {
+  if (loggingOut) return; loggingOut = true;
+  logout(true).then(renderLogin).finally(() => { loggingOut = false; });
+  toast('Please sign in again', 'bad');
+});
 on((what) => { if (['sync', 'online', 'data', 'ai'].includes(what)) updateStatus(); if (what === 'notes') drawDots(); if (what === 'auth' && !S.user) renderLogin(); });
 
 // ---------- Notifications: red dot = waiting for this branch, blue dot = unread message ----------

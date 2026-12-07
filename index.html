@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<!-- Security: the browser runs only this app's own scripts and talks only to the M-Tech server -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://mtech-pos-server.onrender.com http://localhost:* http://127.0.0.1:*; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>M-Tech POS</title>
 <meta name="description" content="Point of sale and back office for M-Tech General Merchandise">
@@ -11,30 +14,13 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="css/app.css">
-<script>
-  // apply the saved theme before anything paints
-  (function () { var t = localStorage.getItem('mtech_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.dataset.theme = t; })();
-</script>
+<script src="js/theme-boot.js"></script>
 </head>
 <body>
 <div id="app"></div>
 <div id="print"></div>
 <noscript>M-Tech POS needs JavaScript switched on.</noscript>
 <script type="module" src="js/app.js"></script>
-<script>
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', function () {
-      var had = !!navigator.serviceWorker.controller;
-      navigator.serviceWorker.addEventListener('controllerchange', function () { if (had) window.dispatchEvent(new Event('mtech:update')); had = true; });
-      navigator.serviceWorker.register('sw.js').then(function (reg) {
-        // look for a new version every 5 minutes, whenever the app is opened again, and when the internet comes back
-        var check = function () { reg.update().catch(function () {}); };
-        setInterval(check, 5 * 60 * 1000);
-        document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') check(); });
-        window.addEventListener('online', check);
-      }).catch(function () {});
-    });
-  }
-</script>
+<script src="js/sw-boot.js"></script>
 </body>
 </html>

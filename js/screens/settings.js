@@ -26,7 +26,15 @@ export async function render(root) {
         <label class="field"><span>New password</span><input class="input" type="password" id="cp2" autocomplete="new-password"></label>
         <label class="field"><span>Repeat new password</span><input class="input" type="password" id="cp3" autocomplete="new-password"></label></div>
       <button class="btn primary" id="cp-ok" style="margin-top:12px">${icon('key')}Change password</button>
-      ${u.username === 'muhammad' ? '<p class="small" style="color:var(--warn)">If you are still using the starting password, change it now.</p>' : ''}`;
+      <p class="small muted">At least 8 characters, with letters and numbers. Changing it signs you out on every other phone and computer.</p>
+      <h3 style="margin-top:22px">${icon('shield').replace('<svg', '<svg style="width:18px;height:18px;vertical-align:-3px"')} Security</h3>
+      <p class="small muted" style="margin-top:-6px">Lost a phone, or signed in on someone else's computer? Sign out everywhere — every device will need your password again.</p>
+      <button class="btn danger" id="lo-all">${icon('logout')}Sign out on all devices</button>`;
+    $('#lo-all', body).onclick = async () => {
+      if (!(await confirmBox('Sign out everywhere', 'Every phone and computer signed in with your account (including this one) will be signed out.', { ok: 'Sign out everywhere', danger: true }))) return;
+      try { await api('/auth/logout-all', { method: 'POST' }); } catch { /* signed out anyway */ }
+      window.dispatchEvent(new Event('mtech:logout'));
+    };
     $('#cp-ok', body).onclick = async () => {
       const [a, b, c] = ['#cp1', '#cp2', '#cp3'].map((id) => $(id, body).value);
       if (b !== c) return toast('The new passwords do not match', 'bad');
@@ -60,10 +68,12 @@ export async function render(root) {
         <label class="field"><span>Branch</span><select class="input" id="u-l" ${isOwner() ? '' : 'disabled'}>${S.locations.filter((l) => isOwner() || l.id === S.user.locationId).map((l) => `<option value="${l.id}" ${(u ? u.locationId : S.branchId) === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
         <label class="field"><span>Phone</span><input class="input" id="u-p" value="${esc(u?.phone || '')}"></label>
         <label class="field"><span>Commission on sales (%)</span><input class="input" id="u-c" type="number" min="0" max="100" step="0.1" value="${u?.commissionRate || ''}"></label>
-        <label class="field full"><span>${u ? 'New password (leave empty to keep)' : 'Password (at least 6 characters)'}</span><input class="input" id="u-pw" type="password" autocomplete="new-password"></label>
+        <label class="field full"><span>${u ? 'New password (leave empty to keep)' : 'Password (at least 8 characters, letters and numbers — they choose their own at first sign-in)'}</span><input class="input" id="u-pw" type="password" autocomplete="new-password"></label>
         ${u ? `<label class="check full"><input type="checkbox" id="u-a" ${u.active ? 'checked' : ''}> Account is active (untick to stop them signing in)</label>` : ''}</div>`,
-      foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="u-ok">Save</button>',
+      foot: `${u && isOwner() && u.id !== S.user.id ? `<button class="btn" id="u-lo" style="margin-right:auto">${icon('logout')}Sign out everywhere</button>` : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="u-ok">Save</button>`,
       onOpen: (m, close) => {
+        const lo = m.querySelector('#u-lo');
+        if (lo) lo.onclick = async () => { try { await api(`/users/${u.id}/logout-all`, { method: 'POST' }); toast(`${u.name} is signed out on every device`, 'ok'); } catch (e) { toast(e.message, 'bad'); } };
         m.querySelector('#u-ok').onclick = async () => {
           const b = { name: m.querySelector('#u-n').value.trim(), role: m.querySelector('#u-r').value, locationId: Number(m.querySelector('#u-l').value), phone: m.querySelector('#u-p').value, commissionRate: N(m.querySelector('#u-c').value) };
           const pw = m.querySelector('#u-pw').value;
