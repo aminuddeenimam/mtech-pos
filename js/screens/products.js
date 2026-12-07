@@ -107,6 +107,7 @@ export async function openProduct(p) {
       <div class="underline-tabs"><button class="on">Stock history</button></div>
       <div id="hist"><div class="skel" style="height:120px"></div></div>`,
     foot: `${p.track_stock !== false ? `<button class="btn" id="pa-in">${icon('plus')}Restock</button>${isManager() ? `<button class="btn" id="pa-adj">${icon('edit')}Adjust / write off</button>` : ''}` : ''}
+      ${p.track_stock !== false && S.branchId ? `<button class="btn" id="pa-rq">${icon('send')}Request from a branch</button>` : ''}
       ${isBranchManager() ? `<button class="btn" id="pa-sp">${icon('tag')}Selling price</button>` : ''}
       ${isManager() ? `<button class="btn primary" id="pa-edit">${icon('edit')}Edit product</button>` : ''}`,
     onOpen: async (m, close) => {
@@ -114,6 +115,7 @@ export async function openProduct(p) {
       const b = m.querySelector('#pa-adj'); if (b) b.onclick = () => { close(); adjustDialog(p, 'correction'); };
       const c = m.querySelector('#pa-edit'); if (c) c.onclick = () => { close(); productForm(p); };
       const sp = m.querySelector('#pa-sp'); if (sp) sp.onclick = () => { close(); sellPriceDialog(p); };
+      const rq = m.querySelector('#pa-rq'); if (rq) rq.onclick = () => { close(); import('./requests.js').then((mod) => mod.newRequest({ items: [p] })); };
       try {
         const h = await get(`/products/${p.id}/history`);
         m.querySelector('#hist').innerHTML = h.movements.length ? `<div class="small muted" style="margin-bottom:8px">Sold here in total: <b>${int(h.totals.sold_qty)}</b> · ${naira(h.totals.revenue)}</div>

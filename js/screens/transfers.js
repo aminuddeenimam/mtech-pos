@@ -2,7 +2,7 @@
 // Type to search → pick from the drop-down → price (owner's price or selling price) × qty = line total → grand total
 import { icon } from '../icons.js';
 import { $, esc, N, int, naira, toast, modal, emptyState, fmtDateTime, debounce } from '../util.js';
-import { S, productList, qtyOf, get, post, refresh, branchName, isOwner } from '../store.js';
+import { S, on, productList, qtyOf, get, post, refresh, branchName, isOwner } from '../store.js';
 import { printReport } from '../print.js';
 
 export async function render(root) {
@@ -25,6 +25,10 @@ export async function render(root) {
   $('#list', root).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) openTransfer(Number(tr.dataset.id), load); };
   $('#new', root).onclick = () => newTransfer(load);
   load();
+  const want = Number((S.routeParams && S.routeParams.get('id')) || 0); if (want) openTransfer(want, load); // opened from a notification
+  let seen = S.notes && S.notes.counts.transfers; // reload when a transfer arrives or is received elsewhere
+  const off = on((w) => { if (w === 'notes' && S.notes.counts.transfers !== seen) { seen = S.notes.counts.transfers; load(); } });
+  return off;
 }
 
 function newTransfer(after) {

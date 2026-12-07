@@ -128,7 +128,11 @@ export async function render(root) {
     if (p.track_stock !== false && qtyOf(p.id) - qty - (cart.lines.find((l) => l.product.id === p.id)?.qty || 0) < 0) {
       const els = elsewhere(p);
       toast(`Only ${int(qtyOf(p.id))} ${p.name} here${els.length ? ` — available: ${els.slice(0, 3).join(', ')}` : ''}`, 'bad');
-      if (setting('sales').allowNegativeStock === false) return;
+      if (setting('sales').allowNegativeStock === false) {
+        if (els.length) confirmBox('Not in stock here', `${esc(p.name)} is at ${esc(els.slice(0, 3).join(', '))}. Ask that branch to send it?`, { ok: 'Request it' })
+          .then((yes) => yes && import('./requests.js').then((m) => m.newRequest({ items: [p] })));
+        return;
+      }
     }
     const ex = cart.lines.find((l) => l.product.id === p.id && !l.manualPrice);
     if (ex) { ex.qty += qty; ex.unitPrice = linePrice(ex); } else {

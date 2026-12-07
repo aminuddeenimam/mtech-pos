@@ -1,7 +1,7 @@
 // App shell: sign-in, sidebar, top bar, routing between screens
 import { icon } from './icons.js';
-import { $, $$, esc, toast, initials, greeting, modal, confirmBox } from './util.js';
-import { S, on, boot, login, logout, isOwner, isManager, isViewer, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI } from './store.js';
+import { $, $$, esc, toast, initials, greeting, modal, confirmBox, fmtDateTime } from './util.js';
+import { S, on, boot, login, logout, isOwner, isManager, isViewer, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI, pollNotes, readNotes } from './store.js';
 import { openAI } from './screens/ai.js';
 import { api } from './api.js';
 
@@ -13,6 +13,7 @@ const SCREENS = {
   products: { title: 'Stock', icon: 'box', load: () => import('./screens/products.js') },
   purchasing: { title: 'Purchasing', icon: 'truck', manager: true, load: () => import('./screens/purchasing.js') },
   transfers: { title: 'Transfers', icon: 'swap', load: () => import('./screens/transfers.js') },
+  requests: { title: 'Item Requests', icon: 'send', load: () => import('./screens/requests.js') },
   stocktake: { title: 'Stock Take', icon: 'clipboard', load: () => import('./screens/stocktake.js') },
   faulty: { title: 'Faulty Items', icon: 'shield', load: () => import('./screens/faulty.js') },
   till: { title: 'Till & Expenses', icon: 'wallet', load: () => import('./screens/till.js') },
@@ -25,7 +26,7 @@ const allowed = (k) => !!SCREENS[k] && (isViewer() ? k === 'lookup' : !SCREENS[k
 const home = () => (isViewer() ? 'lookup' : 'dashboard');
 const NAV = [
   ['dashboard', 'sell', 'sales', 'customers'],
-  ['products', 'purchasing', 'transfers', 'stocktake', 'faulty'],
+  ['products', 'purchasing', 'transfers', 'requests', 'stocktake', 'faulty'],
   ['till', 'reports', 'settings'],
 ];
 const NAV_LABELS = ['Front desk', 'Stock', 'Money'];
@@ -115,7 +116,7 @@ function forceNewPassword(current) {
 function navLink(key) {
   const s = SCREENS[key];
   if (!allowed(key)) return '';
-  return `<a href="#/${key}" data-nav="${key}">${icon(s.icon)}<span>${s.title}</span>${key === 'settings' ? '<i class="badge hide" id="sync-badge"></i>' : ''}</a>`;
+  return `<a href="#/${key}" data-nav="${key}">${icon(s.icon)}<span>${s.title}</span>${key === 'settings' ? '<i class="badge hide" id="sync-badge"></i>' : ''}${['requests', 'transfers'].includes(key) ? `<i class="ndot n hide" data-dot="${key}"></i>` : ''}</a>`;
 }
 
 function renderShell() {
@@ -142,6 +143,7 @@ function renderShell() {
         </div>
         <div class="tools">
           ${isOwner() ? `<select class="input hide-sm" id="branch-sel" style="width:auto;padding:10px 12px;border-radius:14px">${S.locations.filter((l) => l.active !== false).map((l) => `<option value="${l.id}" ${l.id === S.branchId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>` : `<span class="pill gold hide-sm">${icon('store')}${esc((branch() || {}).name || '')}</span>`}
+          ${isViewer() ? '' : `<button class="icon-btn bell" id="bell" title="Notifications">${icon('bell')}<i class="ndot hide" id="bell-dot"></i></button>`}
           <button class="icon-btn" id="sync-btn" title="Sync now">${icon('refresh')}</button>
           <span class="hide-sm">${themeToggle()}</span>
           <div class="user-chip" id="user-chip" title="Account">
@@ -155,7 +157,7 @@ function renderShell() {
   </div>
   <nav class="bottom-nav ${isViewer() ? 'hide' : ''}">
     ${BOTTOM.map((k) => k === 'more'
-      ? `<a href="#" id="more-btn">${icon('menu')}<span>More</span></a>`
+      ? `<a href="#" id="more-btn" style="position:relative">${icon('menu')}<span>More</span><i class="ndot hide" data-dot="more" style="position:absolute;top:6px;right:22%"></i></a>`
       : `<a href="#/${k}" data-nav="${k}">${icon(SCREENS[k].icon)}<span>${SCREENS[k].title.split(' ')[0]}</span></a>`).join('')}
   </nav>
   <button class="ai-fab ${S.aiEnabled ? '' : 'hide'}" id="ai-fab" title="Ask M-Tech AI">${icon('sparkles')}</button>`;
@@ -168,6 +170,8 @@ function renderShell() {
   const bs = $('#branch-sel');
   if (bs) bs.onchange = async () => { await setBranch(bs.value); toast(`Now viewing ${(branch() || {}).name}`); go(current); };
   $('#user-chip').onclick = accountMenu;
+  const bell = $('#bell'); if (bell) bell.onclick = notesPanel;
+  drawDots(); pollNotes();
   $('#more-btn').onclick = (e) => { e.preventDefault(); moreMenu(); };
   $('#ai-fab').onclick = () => openAI();
   updateStatus();
@@ -203,7 +207,7 @@ function moreMenu() {
   modal({
     title: 'More',
     body: `<div class="grid g2 keep2 stagger">${keys.map((k) => `<a class="card tight row" href="#/${k}" data-close style="text-decoration:none;color:inherit">
-      <span class="avatar">${icon(SCREENS[k].icon)}</span><b class="small">${SCREENS[k].title}</b></a>`).join('')}</div>
+      <span class="avatar">${icon(SCREENS[k].icon)}</span><b class="small grow">${SCREENS[k].title}</b>${dotCount(k) ? `<i class="ndot n">${dotCount(k)}</i>` : ''}</a>`).join('')}</div>
       <div class="row between" style="margin-top:16px"><b class="small">Appearance</b>${themeToggle()}</div>`,
     onOpen: (m, close) => {
       m.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => close()));
@@ -226,9 +230,12 @@ function updateStatus() {
 }
 
 // ---------- Routing ----------
-export async function go(key) {
-  if (!allowed(key)) key = home();
-  if (location.hash !== '#/' + key) { history.replaceState(null, '', '#/' + key); }
+export async function go(route) {
+  let [key, qs] = String(route || '').split('?');
+  S.routeParams = new URLSearchParams(qs || '');
+  if (!allowed(key)) { key = home(); qs = ''; }
+  const want = '#/' + key + (qs ? '?' + qs : '');
+  if (location.hash !== want) { history.replaceState(null, '', want); }
   current = key;
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === key));
   $('#page-title').textContent = SCREENS[key].title;
@@ -262,7 +269,67 @@ window.addEventListener('mtech:update', () => {
 
 window.addEventListener('hashchange', () => { if (S.user) go(location.hash.slice(2) || home()); });
 window.addEventListener('mtech:logout', () => { logout(true).then(renderLogin); toast('Please sign in again', 'bad'); });
-on((what) => { if (['sync', 'online', 'data', 'ai'].includes(what)) updateStatus(); if (what === 'auth' && !S.user) renderLogin(); });
+on((what) => { if (['sync', 'online', 'data', 'ai'].includes(what)) updateStatus(); if (what === 'notes') drawDots(); if (what === 'auth' && !S.user) renderLogin(); });
+
+// ---------- Notifications: red dot = waiting for this branch, blue dot = unread message ----------
+const dotCount = (k) => { const c = (S.notes || {}).counts || {}; return k === 'requests' ? c.requests || 0 : k === 'transfers' ? c.transfers || 0 : 0; };
+function drawDots() {
+  const c = (S.notes || {}).counts || {};
+  $$('[data-dot]').forEach((d) => {
+    const k = d.dataset.dot; const n = k === 'more' ? (c.requests || 0) + (c.transfers || 0) : dotCount(k);
+    d.classList.toggle('hide', !n); if (d.classList.contains('n')) d.textContent = n;
+  });
+  const bd = $('#bell-dot');
+  if (bd) {
+    const red = (c.action || 0) > 0; const blue = (c.unread || 0) > 0;
+    bd.classList.toggle('hide', !red && !blue); bd.classList.toggle('blue', !red && blue);
+    $('#bell').title = red ? `${c.action} waiting for this branch` : blue ? `${c.unread} new message${c.unread === 1 ? '' : 's'}` : 'Notifications';
+  }
+}
+const NOTE_ICON = { request_new: 'send', request_declined: 'ban', request_cancelled: 'x', transfer_in: 'truck', transfer_received: 'check', transfer_cancelled: 'x' };
+function noteItem(n) {
+  const red = n.level === 'action' && !n.done_at;
+  return `<a class="li click note ${n.read ? '' : 'unread'}" data-id="${n.id}" href="${esc(n.link || '#')}" style="text-decoration:none;color:inherit;align-items:flex-start">
+    <span class="avatar" style="flex:none;${red ? 'background:var(--bad);color:#fff' : n.read ? '' : 'background:#2f6fed;color:#fff'}">${icon(NOTE_ICON[n.kind] || 'bell')}</span>
+    <div class="grow"><b class="small">${esc(n.title)}</b><div class="tiny">${esc(n.body || '')}</div>
+      <div class="tiny muted">${fmtDateTime(n.created_at)}${n.actor_name ? ' · ' + esc(n.actor_name) : ''}${isOwner() ? ' · ' + esc(n.location_name) : ''}</div></div>
+    ${red ? '<i class="ndot" style="margin-top:6px"></i>' : n.read ? '' : '<i class="ndot blue" style="margin-top:6px"></i>'}</a>`;
+}
+function notesPanel() {
+  const d = S.notes || { notifications: [], counts: {} }; const c = d.counts || {};
+  modal({
+    title: 'Notifications',
+    body: `${c.action ? `<div class="row wrap" style="gap:8px;margin-bottom:12px">
+        ${c.requests ? `<a class="pill bad" href="#/requests" data-close style="text-decoration:none">${c.requests} request${c.requests === 1 ? '' : 's'} to answer</a>` : ''}
+        ${c.transfers ? `<a class="pill bad" href="#/transfers" data-close style="text-decoration:none">${c.transfers} transfer${c.transfers === 1 ? '' : 's'} to receive</a>` : ''}</div>` : ''}
+      <div class="list">${d.notifications.map(noteItem).join('') || `<p class="small muted">Nothing yet. Requests and transfers between branches show up here.</p>`}</div>`,
+    foot: `${c.unread ? '<button class="btn" id="n-all">Mark all as read</button>' : ''}<button class="btn" data-close>Close</button>`,
+    onOpen: (m, close) => {
+      m.querySelectorAll('.avatar svg').forEach((s) => { s.style.width = '18px'; s.style.height = '18px'; });
+      m.querySelectorAll('a.note').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); readNotes([Number(a.dataset.id)]); close(); setTimeout(() => { location.hash = a.getAttribute('href'); }, 60); }));
+      m.querySelectorAll('a.pill').forEach((a) => a.addEventListener('click', () => close()));
+      const all = m.querySelector('#n-all'); if (all) all.onclick = async () => { await readNotes('all'); close(); toast('All read', 'ok'); };
+    },
+  });
+}
+// pop-up when something new arrives
+window.addEventListener('mtech:notes-new', (e) => {
+  const list = e.detail || []; if (!list.length || !S.user) return;
+  const n = list[0];
+  document.querySelectorAll('.note-pop').forEach((x) => x.remove());
+  const pop = document.createElement('div');
+  pop.className = 'note-pop'; pop.innerHTML = `<div class="row" style="gap:12px;align-items:flex-start">${icon(NOTE_ICON[n.kind] || 'bell')}
+    <div class="grow"><b>${esc(n.title)}</b><div class="small">${esc(n.body || '')}</div>${list.length > 1 ? `<div class="tiny muted">+${list.length - 1} more</div>` : ''}</div>
+    <button class="icon-btn x" aria-label="Close">${icon('x')}</button></div>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn sm" data-later>Later</button><button class="btn sm primary" data-open>Open</button></div>`;
+  if (n.level === 'action') pop.classList.add('red');
+  document.body.appendChild(pop);
+  try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch { /* ignore */ }
+  const shut = () => { pop.classList.add('out'); setTimeout(() => pop.remove(), 250); };
+  pop.querySelector('.x').onclick = shut; pop.querySelector('[data-later]').onclick = shut;
+  pop.querySelector('[data-open]').onclick = () => { shut(); readNotes([n.id]); if (n.link) location.hash = n.link; };
+  setTimeout(shut, 15000);
+});
 
 // Keyboard shortcuts: F2 = Sell, F3 = search, Ctrl+K = AI
 document.addEventListener('keydown', (e) => {

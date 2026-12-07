@@ -513,3 +513,23 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 /* a button that is not ready yet still responds (it explains what is missing) */
 .btn.dim { opacity: .55; }
+
+/* ---- Notification dots: red = waiting for this branch, blue = unread message ---- */
+.ndot { display: inline-block; width: 10px; height: 10px; border-radius: 99px; background: var(--bad); margin-left: auto; flex: none; font-style: normal;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent); animation: ndot-pulse 1.8s ease-in-out infinite; }
+.ndot.blue { background: #2f6fed; box-shadow: 0 0 0 3px rgba(47, 111, 237, .22); }
+.ndot.n { width: auto; min-width: 20px; height: 20px; padding: 0 6px; color: #fff; font: 800 11px/20px system-ui, sans-serif; text-align: center; }
+.ndot.hide { display: none; }
+.bell { position: relative; }
+.bell .ndot { position: absolute; top: 6px; right: 6px; margin: 0; }
+@keyframes ndot-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+.note.unread { background: color-mix(in srgb, #2f6fed 7%, transparent); border-radius: 14px; }
+.note-pop { position: fixed; top: 18px; right: 18px; z-index: 120; width: min(380px, calc(100vw - 24px)); padding: 16px; border-radius: 20px;
+  background: var(--glass-strong); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); color: var(--ink); box-shadow: 0 18px 50px rgba(10, 25, 60, .28); border-left: 5px solid #2f6fed;
+  animation: note-in .35s cubic-bezier(.2, .9, .3, 1.2); }
+.note-pop.red { border-left-color: var(--bad); }
+.note-pop > .row > svg { width: 22px; height: 22px; flex: none; color: #2f6fed; }
+.note-pop.red > .row > svg { color: var(--bad); }
+.note-pop.out { opacity: 0; transform: translateY(-12px); transition: .25s; }
+@keyframes note-in { from { opacity: 0; transform: translateY(-20px) scale(.96); } to { opacity: 1; transform: none; } }
+@media (max-width: 760px) { .note-pop { top: 10px; right: 12px; left: 12px; width: auto; } }

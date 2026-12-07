@@ -80,7 +80,8 @@ export async function boot() {
   window.addEventListener('online', () => { S.online = true; emit('online'); syncNow(); });
   window.addEventListener('offline', () => { S.online = false; emit('online'); });
   setInterval(() => syncNow(), 60000);
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && syncNow());
+  setInterval(() => pollNotes(), 25000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { syncNow(); pollNotes(); } });
   return !!S.user;
 }
 
@@ -366,3 +367,28 @@ export const getAll = (path) => api(path);
 
 // After an online change to products/stock/customers, refresh the device copy
 export async function refresh() { try { await syncNow(); } catch { /* offline */ } }
+
+// ---- Notifications: red dot = something waiting for this branch (a request to answer, a transfer to receive),
+//      blue dot = unread message (request declined, items received…). New ones pop up once.
+S.notes = { notifications: [], counts: { requests: 0, transfers: 0, action: 0, unread: 0 } };
+let notesBusy = false;
+export async function pollNotes() {
+  if (!S.user || role() === 'viewer' || !S.online || notesBusy) return;
+  notesBusy = true;
+  try {
+    const d = await get('/notifications');
+    const key = `mtech_note_seen_${S.user.id}_${S.branchId || 0}`;
+    const first = localStorage.getItem(key) === null; // first check on this device: show dots, no pop-ups for old news
+    const seen = Number(localStorage.getItem(key) || 0);
+    const top = d.notifications.length ? d.notifications[0].id : 0;
+    const fresh = first ? [] : d.notifications.filter((n) => !n.read && n.id > seen && n.actor_id !== S.user.id);
+    if (first || top > seen) localStorage.setItem(key, String(Math.max(top, seen)));
+    S.notes = d;
+    emit('notes');
+    if (fresh.length) window.dispatchEvent(new CustomEvent('mtech:notes-new', { detail: fresh }));
+  } catch { /* offline or not allowed — try again later */ } finally { notesBusy = false; }
+}
+export async function readNotes(ids) {
+  try { await post('/notifications/read', ids === 'all' ? { all: true } : { ids }); } catch { /* ignore */ }
+  await pollNotes();
+}
