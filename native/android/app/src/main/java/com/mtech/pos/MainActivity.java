@@ -139,7 +139,16 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void shareFile(final String filename, final String mime, final String text) {
-            runOnUiThread(() -> saveToDownloads(filename, mime, text));
+            runOnUiThread(() -> saveToDownloads(filename, mime, text.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        // Binary files (real PDF documents) arrive base64-encoded from the web app
+        @JavascriptInterface
+        public void saveBase64(final String filename, final String mime, final String base64) {
+            final byte[] bytes;
+            try { bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT); }
+            catch (IllegalArgumentException e) { runOnUiThread(() -> Toast.makeText(MainActivity.this, "Could not save the file", Toast.LENGTH_LONG).show()); return; }
+            runOnUiThread(() -> saveToDownloads(filename, mime, bytes));
         }
     }
 
@@ -154,9 +163,8 @@ public class MainActivity extends Activity {
     }
 
     // Save exports/backups to Downloads, then offer to share (WhatsApp, Drive, email…)
-    private void saveToDownloads(String filename, String mime, String text) {
+    private void saveToDownloads(String filename, String mime, byte[] bytes) {
         try {
-            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
             Uri uri;
             if (Build.VERSION.SDK_INT >= 29) {
                 ContentValues v = new ContentValues();
@@ -178,6 +186,12 @@ public class MainActivity extends Activity {
                 return;
             }
             Toast.makeText(this, "Saved to Downloads: " + filename, Toast.LENGTH_LONG).show();
+            if ("application/pdf".equals(mime)) { // open it straight in a PDF reader (or choose one)
+                Intent view = new Intent(Intent.ACTION_VIEW);
+                view.setDataAndType(uri, mime);
+                view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { startActivity(Intent.createChooser(view, "Open " + filename)); return; } catch (ActivityNotFoundException e) { /* no reader: fall back to share */ }
+            }
             Intent share = new Intent(Intent.ACTION_SEND);
             share.setType(mime);
             share.putExtra(Intent.EXTRA_STREAM, uri);

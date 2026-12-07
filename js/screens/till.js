@@ -164,7 +164,7 @@ export async function render(root) {
       const photos = [];
       for (const e of r.out.filter((x) => x.attachment_id)) { try { photos.push({ e, data: (await get(`/attachments/${e.attachment_id}`)).data }); } catch { /* skip */ } }
       printReport({ title: 'Daily report', sub: `${r.branch} · ${fmtDate(r.date)}`, html: `
-        <div class="sum"><div>Money received<b>${naira(t.received)}</b></div><div>Expenses<b>−${naira(t.expenses)}</b></div><div>Boss requests<b>−${naira(t.boss)}</b></div><div>Paid to boss<b>−${naira(t.paidToBoss)}</b></div><div>Left at branch<b>${naira(t.left)}</b></div></div>
+        <div class="sum"><div>Money received<b>${naira(t.received)}</b></div><div>Expenses<b>${neg(t.expenses)}</b></div><div>Boss requests<b>${neg(t.boss)}</b></div><div>Paid to boss<b>${neg(t.paidToBoss)}</b></div><div>Left at branch<b>${naira(t.left)}</b></div></div>
         <h2>Money received</h2><table><tbody><tr><td>At the time of sale</td><td class="r">${naira(t.atSale)}</td></tr><tr><td>Debt part-payments</td><td class="r">${naira(t.debtPayments)}</td></tr>
           <tr><td>Refunds</td><td class="r">${naira(t.refunds)}</td></tr><tr><td>Cash / Transfer / POS</td><td class="r">${naira(t.cash)} / ${naira(t.transfer)} / ${naira(t.pos)}</td></tr>
           <tr class="gt"><td>TOTAL RECEIVED</td><td class="r">${naira(t.received)}</td></tr></tbody></table>

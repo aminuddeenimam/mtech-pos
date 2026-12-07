@@ -1,7 +1,7 @@
 // Receipts (58/80mm till printer) and A4 invoices / statements in the M-Tech navy & gold wave style
 import { S, setting, branchName } from './store.js';
-import { esc, naira, fmtDate, fmtDateTime, N, waLink } from './util.js';
-import { nativePrint, openExternal, isAndroidApp } from './native.js';
+import { esc, naira, fmtDate, fmtDateTime, N, waLink, modal, toast } from './util.js';
+import { nativePrint, openExternal, isAndroidApp, saveBinaryFile } from './native.js';
 
 const biz = () => setting('business', { name: 'M-Tech General Merchandise', legalName: 'Muhammad M-Tech Mobile Parts Hub', phone: '' });
 const branchOf = (id) => S.locations.find((l) => l.id === id) || {};
@@ -12,9 +12,44 @@ export function printHTML(html, css) {
   box.innerHTML = `<style>${css}</style>${html}`;
   const imgs = [...box.querySelectorAll('img')];
   Promise.all(imgs.map((i) => (i.complete ? 1 : new Promise((r) => { i.onload = r; i.onerror = r; })))).then(() => {
+    if (/size:\s*A4/.test(css)) { saveOrPrint(box); return; } // A4 documents: real PDF file or print
     nativePrint();
     // the Android print service reads the page later, so keep it there until the next print
     if (!isAndroidApp()) setTimeout(() => { box.innerHTML = ''; }, 1500);
+  });
+}
+
+// A4 documents: download a real PDF file (opens in any PDF reader on PC or phone) or print on paper
+const safeName = (s) => String(s || '').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+function saveOrPrint(box) {
+  const title = (box.querySelector('.lh .doc b, .a4 .doc b') || {}).textContent || 'Document';
+  modal({
+    title: 'Download or print',
+    body: `<p class="small" style="margin-top:0"><b>${esc(title.trim())}</b></p>
+      <p class="small muted">The PDF file opens in any PDF reader — Adobe, Edge, Chrome, WPS, Foxit — on a computer or a phone, and can be sent on WhatsApp or email.</p>`,
+    foot: `<button class="btn" id="sp-print">${'Print'}</button><button class="btn primary" id="sp-pdf">Download PDF</button>`,
+    onClose: () => { if (!isAndroidApp()) setTimeout(() => { if (!box.dataset.busy) box.innerHTML = ''; }, 300); },
+    onOpen: (m, close) => {
+      m.querySelector('#sp-print').onclick = () => { close(); setTimeout(() => nativePrint(title), 150); };
+      m.querySelector('#sp-pdf').onclick = async () => {
+        const btn = m.querySelector('#sp-pdf'); btn.disabled = true; btn.textContent = 'Making PDF…';
+        box.dataset.busy = '1';
+        const prev = box.getAttribute('style') || '';
+        box.setAttribute('style', 'display:block;position:fixed;left:-12000px;top:0;width:794px'); // laid out (not shown) so text reads correctly
+        try {
+          const { buildPdf } = await import('./pdf.js');
+          const { blob } = await buildPdf(box, { business: biz().name });
+          const sub = (box.querySelector('.lh .sub') || {}).textContent || '';
+          const no = [...(box.querySelector('.a4 .doc') || { childNodes: [] }).childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).filter(Boolean)[0] || '';
+          const day = new Date().toISOString().slice(0, 10);
+          const name = `${safeName([title.trim(), no || sub].filter(Boolean).join(' - '))} ${day}.pdf`;
+          const ok = await saveBinaryFile(name, blob, 'application/pdf');
+          if (ok) { toast(isAndroidApp() ? 'PDF saved to Downloads' : 'PDF downloaded — check your Downloads folder', 'ok'); close(); }
+          else { toast('Update the M-Tech POS phone app to save PDF files — opening Print instead (choose "Save as PDF")', 'bad'); close(); setTimeout(() => nativePrint(title), 200); }
+        } catch (e) { toast(e.message || 'Could not make the PDF', 'bad'); btn.disabled = false; btn.textContent = 'Download PDF'; }
+        finally { box.setAttribute('style', prev); delete box.dataset.busy; }
+      };
+    },
   });
 }
 

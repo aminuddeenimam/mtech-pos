@@ -25,3 +25,21 @@ export function saveTextFile(filename, text, mime = 'text/plain') {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+
+// Save a binary file (a real PDF). Android app: through the bridge (needs app version with saveBase64);
+// Windows app / browsers / iPhone: a normal download.
+export const canSaveBinary = () => !A() || typeof A().saveBase64 === 'function';
+export async function saveBinaryFile(filename, blob, mime = 'application/pdf') {
+  if (A()) {
+    if (typeof A().saveBase64 !== 'function') return false; // old Android app: caller falls back to printing
+    const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+    A().saveBase64(filename, mime, b64);
+    return true;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return true;
+}
