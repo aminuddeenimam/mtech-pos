@@ -98,7 +98,7 @@ export function modal({ title, body = '', foot = '', size = '', onOpen, onClose,
     // after the current click handler, so an explicit result (resolve) always wins over 'closed'
     setTimeout(() => onClose && onClose(val), 0);
   };
-  const onKey = (e) => { if (e.key === 'Escape' && dismissable) close(); };
+  const onKey = (e) => { if (e.key === 'Escape' && dismissable && MODALS[MODALS.length - 1] === entry) { e.stopImmediatePropagation(); close(); } };
   document.addEventListener('keydown', onKey);
   ov.addEventListener('mousedown', (e) => { if (e.target === ov && dismissable) close(); });
   ov.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => close()));

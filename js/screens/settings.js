@@ -126,12 +126,13 @@ export async function render(root) {
       <label class="field"><span>Loyalty points per ₦1,000 spent (0 = off)</span><input class="input" id="r-l" type="number" min="0" value="${N(s.loyaltyPointsPer1000 ?? 1)}"></label>
       <div></div>
       <label class="check full"><input type="checkbox" id="r-n" ${s.allowNegativeStock !== false ? 'checked' : ''}> Allow selling items that show 0 in stock (stock goes negative and is flagged)</label>
-      <label class="check full"><input type="checkbox" id="r-r" ${s.cashierCanReturn ? 'checked' : ''}> Cashiers can process returns</label></div>
+      <label class="check full"><input type="checkbox" id="r-r" ${s.cashierCanReturn ? 'checked' : ''}> Cashiers can process returns and swap faulty items</label>
+      <label class="field"><span>Return limit in days (0 = no limit; managers can always override)</span><input class="input" id="r-days" type="number" min="0" value="${N(s.returnDays ?? 0)}"></label></div>
       <p class="small muted">Mark-up is what a branch sells above the owner's price. It belongs to the branch; only the CEO share above comes to you, shown in Reports → Mark-up.</p>
       <button class="btn primary" id="r-ok">Save</button>`;
     $('#r-ok', body).onclick = async () => {
       try {
-        await api('/settings/sales', { method: 'PUT', body: { value: { ...s, cashierMaxDiscountPct: N($('#r-d', body).value), markupCeoSharePct: N($('#r-m', body).value), loyaltyPointsPer1000: N($('#r-l', body).value), allowNegativeStock: $('#r-n', body).checked, cashierCanReturn: $('#r-r', body).checked } } });
+        await api('/settings/sales', { method: 'PUT', body: { value: { ...s, cashierMaxDiscountPct: N($('#r-d', body).value), markupCeoSharePct: N($('#r-m', body).value), loyaltyPointsPer1000: N($('#r-l', body).value), allowNegativeStock: $('#r-n', body).checked, cashierCanReturn: $('#r-r', body).checked, returnDays: N($('#r-days', body).value) } } });
         await refresh(); toast('Saved', 'ok');
       } catch (e) { toast(e.message, 'bad'); }
     };

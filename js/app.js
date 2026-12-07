@@ -14,6 +14,7 @@ const SCREENS = {
   purchasing: { title: 'Purchasing', icon: 'truck', manager: true, load: () => import('./screens/purchasing.js') },
   transfers: { title: 'Transfers', icon: 'swap', load: () => import('./screens/transfers.js') },
   stocktake: { title: 'Stock Take', icon: 'clipboard', load: () => import('./screens/stocktake.js') },
+  faulty: { title: 'Faulty Items', icon: 'shield', load: () => import('./screens/faulty.js') },
   till: { title: 'Till & Expenses', icon: 'wallet', load: () => import('./screens/till.js') },
   reports: { title: 'Reports', icon: 'chart', load: () => import('./screens/reports.js') },
   settings: { title: 'Settings', icon: 'settings', load: () => import('./screens/settings.js') },
@@ -24,7 +25,7 @@ const allowed = (k) => !!SCREENS[k] && (isViewer() ? k === 'lookup' : !SCREENS[k
 const home = () => (isViewer() ? 'lookup' : 'dashboard');
 const NAV = [
   ['dashboard', 'sell', 'sales', 'customers'],
-  ['products', 'purchasing', 'transfers', 'stocktake'],
+  ['products', 'purchasing', 'transfers', 'stocktake', 'faulty'],
   ['till', 'reports', 'settings'],
 ];
 const NAV_LABELS = ['Front desk', 'Stock', 'Money'];

@@ -3,6 +3,7 @@ import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, toast, modal, debounce, fmtDateTime, fmtDate, emptyState, isoDate, dayStart, downloadCSV, confirmBox } from '../util.js';
 import { S, on, salesList, isManager, get, post, refresh, findCustomer, setting } from '../store.js';
 import { printReceipt, printInvoice, receiptText, shareWhatsApp } from '../print.js';
+import { editInvoice, returnDialog, replaceDialog, cancelDialog, historyDialog } from './aftersale.js';
 
 const METHOD = { cash: 'Cash', transfer: 'Transfer', pos: 'POS', other: 'Other' };
 
@@ -113,9 +114,12 @@ export async function openSale(s0) {
   let s = s0;
   if (s.id && !s.pending) { try { s = (await get(`/sales/${s.id}`)).sale; } catch { /* offline: use device copy */ } }
   const cust = s.customer_id ? findCustomer(s.customer_id) : null;
-  const canReturn = s.id && s.status === 'completed' && (isManager() || setting('sales').cashierCanReturn);
+  const live = s.id && !s.pending;
+  const canReturn = live && s.status === 'completed' && (isManager() || setting('sales').cashierCanReturn);
+  const canEdit = live && isManager() && s.status === 'completed' && !N(s.refunded_total);
+  const hasHistory = live && (N(s.edit_count) > 0 || N(s.refunded_total) > 0 || s.status === 'voided');
   modal({
-    title: `${esc(s.receipt_no)} ${statusPill(s)}`, size: 'wide',
+    title: `${esc(s.receipt_no)} ${statusPill(s)}${N(s.edit_count) ? ` <span class="pill info">edited${N(s.edit_count) > 1 ? ' ×' + s.edit_count : ''}</span>` : ''}`, size: 'wide',
     body: `<div class="row wrap small muted" style="margin-bottom:12px">${fmtDateTime(s.timestamp)} · ${esc(s.cashier_name || '')} · ${esc(s.customer_name || 'Walk-in')} ${s.price_level === 'wholesale' ? '<span class="pill gold">wholesale</span>' : ''}</div>
       <div class="table-wrap"><table class="t"><thead><tr><th>Item</th><th class="num">Price</th><th class="num">Qty</th><th class="num">Total</th></tr></thead><tbody>
         ${(s.lines || []).map((l) => `<tr><td>${esc(l.name)}${N(l.returned_qty) ? ` <span class="pill warn">${l.returned_qty} returned</span>` : ''}${N(l.discount) ? ` <span class="pill bad">−${naira(l.discount)}</span>` : ''}</td><td class="num">${naira(l.unit_price)}</td><td class="num">${l.qty}</td><td class="num">${naira(l.line_total)}</td></tr>`).join('')}
@@ -134,64 +138,22 @@ export async function openSale(s0) {
       </div>`,
     foot: `<button class="btn" id="s-rc">${icon('print')}Receipt</button><button class="btn" id="s-inv">${icon('fileText')}A4 invoice</button><button class="btn" id="s-wa">${icon('whatsapp')}WhatsApp</button>
       ${s.status === 'layaway' && s.id ? `<button class="btn gold" id="s-lay">${icon('coins')}Take payment</button>` : ''}
-      ${canReturn ? `<button class="btn" id="s-ret">${icon('undo')}Return items</button>` : ''}
-      ${isManager() && s.id && s.status !== 'voided' && !N(s.refunded_total) ? `<button class="btn danger" id="s-void">${icon('ban')}Cancel sale</button>` : ''}`,
+      ${hasHistory ? `<button class="btn" id="s-his">${icon('history')}History</button>` : ''}
+      ${canReturn ? `<button class="btn" id="s-ret">${icon('undo')}Return</button><button class="btn" id="s-swap">${icon('swap')}Swap faulty</button>` : ''}
+      ${canEdit ? `<button class="btn primary" id="s-edit">${icon('edit')}Edit invoice</button>` : ''}
+      ${isManager() && live && s.status !== 'voided' && !N(s.refunded_total) ? `<button class="btn danger" id="s-void">${icon('ban')}Cancel sale</button>` : ''}
+      ${!live && s.pending ? '<span class="small muted">Not sent yet — edit and returns open once it reaches the server</span>' : ''}`,
     onOpen: (m, close) => {
       m.querySelector('#s-rc').onclick = () => printReceipt(s);
       m.querySelector('#s-inv').onclick = () => printInvoice(s, cust);
       m.querySelector('#s-wa').onclick = () => shareWhatsApp(cust ? cust.phone : s.customer_phone, receiptText(s));
       const lay = m.querySelector('#s-lay'); if (lay) lay.onclick = () => { close(); layawayPay(s); };
-      const ret = m.querySelector('#s-ret'); if (ret) ret.onclick = () => { close(); returnDialog(s); };
-      const vd = m.querySelector('#s-void');
-      if (vd) vd.onclick = async () => {
-        const reason = prompt('Why is this sale being cancelled? (everything goes back to stock and the money is refunded)');
-        if (!reason) return;
-        try { await post(`/sales/${s.id}/void`, { reason }); await refresh(); toast('Sale cancelled', 'ok'); close(); } catch (e) { toast(e.message, 'bad'); }
-      };
-    },
-  });
-}
-
-function returnDialog(s) {
-  const lines = (s.lines || []).filter((l) => l.qty - N(l.returned_qty) > 0);
-  modal({
-    title: `Return from ${esc(s.receipt_no)}`, size: 'wide',
-    body: `<table class="t"><thead><tr><th>Item</th><th class="num">Bought</th><th class="num">Return</th><th class="num">Refund</th></tr></thead><tbody>
-      ${lines.map((l) => `<tr data-id="${l.id}"><td>${esc(l.name)}</td><td class="num">${l.qty - N(l.returned_qty)}</td>
-        <td class="num"><div class="qty" style="display:inline-flex"><button data-d>−</button><input data-q value="0" inputmode="numeric"><button data-u>+</button></div></td>
-        <td class="num" data-amt>₦0</td></tr>`).join('')}</tbody></table>
-      <div class="form-grid" style="margin-top:14px">
-        <label class="field"><span>Refund how?</span><select class="input" id="r-m">
-          ${N(s.balance_due) > 0 || s.customer_id ? '<option value="account">Take off their debt / credit their account</option>' : ''}
-          <option value="cash">Cash</option><option value="transfer">Transfer</option><option value="pos">POS</option></select></label>
-        <label class="field"><span>Reason</span><input class="input" id="r-why" placeholder="e.g. faulty screen"></label>
-        <label class="check full"><input type="checkbox" id="r-stock" checked> Put the items back in stock (untick if damaged)</label></div>
-      <div class="due-box change" style="margin-top:12px">Refund <span class="num" id="r-tot">₦0</span></div>
-      ${N(s.balance_due) > 0 ? `<p class="small muted">This sale still has ${naira(s.balance_due)} unpaid — the return clears that first.</p>` : ''}`,
-    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="r-ok">Process return</button>',
-    onOpen: (m, close) => {
-      const recalc = () => {
-        let t = 0;
-        m.querySelectorAll('tr[data-id]').forEach((tr) => {
-          const l = lines.find((x) => String(x.id) === tr.dataset.id); const q = Math.min(Math.max(0, N(tr.querySelector('[data-q]').value)), l.qty - N(l.returned_qty));
-          tr.querySelector('[data-q]').value = q; const a = (N(l.line_total) / l.qty) * q; t += a; tr.querySelector('[data-amt]').textContent = naira(a);
-        });
-        m.querySelector('#r-tot').textContent = naira(t);
-      };
-      m.onclick = (e) => {
-        const tr = e.target.closest('tr[data-id]'); if (!tr) return; const inp = tr.querySelector('[data-q]');
-        if (e.target.closest('[data-u]')) inp.value = N(inp.value) + 1; if (e.target.closest('[data-d]')) inp.value = Math.max(0, N(inp.value) - 1);
-        recalc();
-      };
-      m.oninput = recalc;
-      m.querySelector('#r-ok').onclick = async () => {
-        const rl = [...m.querySelectorAll('tr[data-id]')].map((tr) => ({ saleLineId: Number(tr.dataset.id), qty: N(tr.querySelector('[data-q]').value) })).filter((x) => x.qty > 0);
-        if (!rl.length) return toast('Choose what is being returned', 'bad');
-        try {
-          const r = await post(`/sales/${s.id}/returns`, { clientId: 'rt' + Date.now(), lines: rl, refundMethod: m.querySelector('#r-m').value, restock: m.querySelector('#r-stock').checked, reason: m.querySelector('#r-why').value });
-          await refresh(); toast(`Return done — ${naira(r.amount)}`, 'ok'); close();
-        } catch (e) { toast(e.message, 'bad'); }
-      };
+      const on = (id, fn) => { const b = m.querySelector(id); if (b) b.onclick = () => { close(); setTimeout(fn, 50); }; };
+      on('#s-ret', () => returnDialog(s));
+      on('#s-swap', () => replaceDialog(s));
+      on('#s-edit', () => editInvoice(s));
+      on('#s-void', () => cancelDialog(s));
+      const hi = m.querySelector('#s-his'); if (hi) hi.onclick = () => historyDialog(s);
     },
   });
 }
