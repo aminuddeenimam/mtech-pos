@@ -511,3 +511,5 @@ table.t td.num, table.t th.num { text-align: right; font-variant-numeric: tabula
   table.t.responsive td { border: 0; padding: 3px 6px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+/* a button that is not ready yet still responds (it explains what is missing) */
+.btn.dim { opacity: .55; }

@@ -182,23 +182,35 @@ export async function render(root) {
         <b>Step 2 — confirm</b><div class="form-grid" style="margin-top:8px">
         <label class="field"><span>Type RESET</span><input class="input" id="rs-word" autocomplete="off" placeholder="RESET"></label>
         <label class="field"><span>Your password</span><input class="input" id="rs-pw" type="password" autocomplete="current-password"></label></div>
-        <button class="btn danger lg" id="rs-go" style="margin-top:12px" disabled>${icon('trash')}Reset now</button></div>`;
+        <button class="btn danger lg" id="rs-go" style="margin-top:12px">${icon('trash')}Reset now</button>
+        <div id="rs-msg" class="small" style="margin-top:10px;font-weight:700"></div></div>`;
     const checks = () => [...body.querySelectorAll('[data-p]')].filter((c) => c.checked).map((c) => c.dataset.p);
     const update = () => {
       const p = checks(); const all = $('#rs-all', body).checked;
       $('#rs-branch-f', body).classList.toggle('hide', !(p.length === 1 && p[0] === 'stock') || all);
-      $('#rs-go', body).disabled = !backedUp || (!p.length && !all) || $('#rs-word', body).value.trim() !== 'RESET' || !$('#rs-pw', body).value;
+      $('#rs-go', body).classList.toggle('dim', !!missing());
     };
+    // What still needs doing before the reset can run (shown instead of a silently greyed-out button)
+    const missing = () => {
+      if (!checks().length && !$('#rs-all', body).checked) return 'Tick what you want to reset (e.g. "Quantities only").';
+      if (!backedUp) return 'Step 1: tap "Download backup" first and wait for "Backup downloaded".';
+      if ($('#rs-word', body).value.trim().toUpperCase() !== 'RESET') return 'Type the word RESET in the box.';
+      if (!$('#rs-pw', body).value) return 'Enter your password.';
+      return '';
+    };
+    const say = (text, ok) => { const m = $('#rs-msg', body); m.textContent = text; m.style.color = ok ? 'var(--ok)' : 'var(--bad)'; };
     body.oninput = update; body.onchange = (e) => { if (e.target.id === 'rs-all') body.querySelectorAll('[data-p]').forEach((c) => { c.checked = e.target.checked; }); update(); };
     $('#rs-bk', body).onclick = async () => {
       try {
         const data = await api('/backup', { timeout: 120000 });
         saveTextFile(`mtech-pos-backup-before-reset-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data), 'application/json');
         localStorage.setItem('mtech_last_backup', new Date().toISOString());
-        backedUp = true; $('#rs-bk-ok', body).innerHTML = '<span class="pill ok">Backup downloaded</span>'; update();
-      } catch (e) { toast(e.message, 'bad'); }
+        backedUp = true; $('#rs-bk-ok', body).innerHTML = '<span class="pill ok">Backup downloaded</span>'; say('', true); update();
+      } catch (e) { say('Backup failed: ' + e.message + ' — check the internet and try again.'); toast(e.message, 'bad'); }
     };
     $('#rs-go', body).onclick = async () => {
+      const need = missing(); if (need) { say(need); return; }
+      say('');
       const all = $('#rs-all', body).checked; const parts = all ? 'everything' : checks();
       const what = all ? 'EVERYTHING (products, stock, customers, sales, orders…)' : PARTS.filter(([k]) => parts.includes(k)).map(([, l]) => l).join(', ');
       if (!(await confirmBox('Last chance', `Reset ${esc(what)}? This cannot be undone.`, { ok: 'Yes, reset', danger: true }))) return;
@@ -206,9 +218,8 @@ export async function render(root) {
       try {
         const r = await api('/admin/reset', { method: 'POST', body: { parts, confirm: 'RESET', password: $('#rs-pw', body).value, locationId: Number($('#rs-branch', body).value) || undefined }, timeout: 120000 });
         await resetDevice();
-        toast('Reset done', 'ok'); reset();
-        console.log('reset', r);
-      } catch (e) { toast(e.message, 'bad'); btn.disabled = false; btn.innerHTML = `${icon('trash')}Reset now`; }
+        toast(r.done && r.done.stockZeroed !== undefined ? `Reset done — ${r.done.stockZeroed} quantities set to 0` : 'Reset done', 'ok'); reset();
+      } catch (e) { say('Not reset: ' + e.message); toast(e.message, 'bad'); btn.disabled = false; btn.innerHTML = `${icon('trash')}Reset now`; }
     };
   }
 
