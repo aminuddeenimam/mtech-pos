@@ -90,10 +90,11 @@ export async function login(username, password) {
   setToken(data.token);
   S.user = data.user;
   // someone whose password was set by another person must choose their own before anything else (server enforces it)
-  if (data.mustChangePassword) return { ...data.user, mustChange: true };
+  if (data.mustChangePassword) { S.mustChange = true; return { ...data.user, mustChange: true }; }
   return afterLogin(data.user);
 }
 export async function afterLogin(user) {
+  S.mustChange = false;
   const data = { user };
   const prev = await idb.get('kv', 'user');
   if (prev && prev.id !== data.user.id) { await idb.wipe(); resetMemory(); }
@@ -117,7 +118,7 @@ export async function logout(force = false) {
   if (!force && S.outbox.length) throw new Error(`${S.outbox.length} item(s) are still waiting to be sent. Connect to the internet first.`);
   try { await api('/auth/logout', { method: 'POST', timeout: 8000 }); } catch { /* offline: the sign-in still expires on its own */ }
   setToken(null);
-  S.user = null;
+  S.user = null; S.mustChange = false;
   await idb.del('kv', 'user');
   emit('auth');
 }
@@ -255,7 +256,7 @@ function applyLocal(op, replay = false) {
 
 let syncing = null;
 export function syncNow() {
-  if (!S.user || !getToken()) return Promise.resolve();
+  if (!S.user || !getToken() || S.mustChange) return Promise.resolve(); // nothing else until they choose their password
   if (syncing) return syncing;
   syncing = (async () => {
     S.syncing = true; emit('sync');
@@ -388,7 +389,7 @@ export async function refresh() { try { await syncNow(); } catch { /* offline */
 S.notes = { notifications: [], counts: { requests: 0, transfers: 0, action: 0, unread: 0 } };
 let notesBusy = false;
 export async function pollNotes() {
-  if (!S.user || role() === 'viewer' || !S.online || notesBusy) return;
+  if (!S.user || S.mustChange || role() === 'viewer' || !S.online || notesBusy) return;
   notesBusy = true;
   try {
     const d = await get('/notifications');

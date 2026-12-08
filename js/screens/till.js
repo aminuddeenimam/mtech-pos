@@ -103,6 +103,7 @@ export async function render(root) {
       body: `<div class="tabs" id="ok" style="margin-bottom:12px">${Object.entries(KIND).map(([k, [l]]) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
         <p class="small muted" id="o-help" style="margin-top:0"></p>
         <div class="form-grid"><label class="field"><span>Amount (₦)</span><input class="input big" id="ea" type="number" min="0"></label>
+        <label class="field"><span id="ed-l">Day</span><input class="input" id="ed" type="date" value="${isoDate(new Date())}" max="${isoDate(new Date())}"></label>
         <label class="field"><span>Paid with</span><select class="input" id="em"><option value="cash">Cash from till</option><option value="transfer">Transfer</option><option value="pos">POS</option><option value="other">Other</option></select></label>
         <label class="field" id="ec-f"><span>What for</span><select class="input" id="ec">${CATS.map((c) => `<option>${c}</option>`).join('')}</select></label>
         <label class="field"><span id="en-l">Note</span><input class="input" id="en"></label>
@@ -113,13 +114,14 @@ export async function render(root) {
       onOpen: (m, close) => {
         const help = { expense: 'Money spent for the shop (transport, food, light…). It is taken off the day\'s money.',
           boss: 'The boss asked this branch to buy or pay for something for him. It is taken off the day\'s money and shown to the boss.',
-          remittance: 'Money handed or sent to the boss today. Add a photo of the transfer receipt so it can be traced.' };
+          remittance: 'Money handed or sent to the boss. Pick the day it was paid (today, or an earlier day you are recording late). Add a photo of the transfer receipt so it can be traced.' };
         const setKind = (k) => {
           kind = k; $$('#ok button', m).forEach((b) => b.classList.toggle('on', b.dataset.k === k));
           m.querySelector('#o-help').textContent = help[k];
           m.querySelector('#ec-f').classList.toggle('hide', k !== 'expense');
           m.querySelector('#en-l').textContent = k === 'boss' ? 'What did the boss ask for?' : 'Note';
           if (k === 'remittance') m.querySelector('#em').value = 'transfer';
+          m.querySelector('#ed-l').textContent = k === 'remittance' ? 'Day paid to the boss' : 'Day';
         };
         m.querySelector('#ok').onclick = (e) => { const b = e.target.closest('button'); if (b) setKind(b.dataset.k); };
         m.querySelector('#ep').onchange = async (e) => {
@@ -129,9 +131,15 @@ export async function render(root) {
         m.querySelector('#eok').onclick = async () => {
           const amount = N(m.querySelector('#ea').value); if (amount <= 0) return toast('Enter the amount', 'bad');
           if (kind === 'boss' && !m.querySelector('#en').value.trim()) return toast('Write what the boss asked for', 'bad');
-          await recordExpense({ kind, amount, method: m.querySelector('#em').value, category: kind === 'expense' ? m.querySelector('#ec').value : undefined,
+          const day = m.querySelector('#ed').value || isoDate(new Date());
+          if (day > isoDate(new Date())) return toast('The day cannot be in the future', 'bad');
+          // today = the time now; an earlier day = midday of that day (Nigeria time)
+          const timestamp = day === isoDate(new Date()) ? new Date().toISOString() : new Date(day + 'T12:00:00+01:00').toISOString();
+          await recordExpense({ kind, amount, timestamp, method: m.querySelector('#em').value, category: kind === 'expense' ? m.querySelector('#ec').value : undefined,
             note: m.querySelector('#en').value, reference: m.querySelector('#er').value, photo: photo || undefined });
-          toast(kind === 'remittance' ? 'Payment to boss saved' : 'Saved', 'ok'); close(); setTimeout(() => { drawExp(); drawTill(); drawDaily(); }, 900);
+          toast(kind === 'remittance' ? `Payment to boss saved for ${fmtDate(timestamp)}` : 'Saved', 'ok'); close();
+          if (day !== isoDate(new Date())) { const dd = $('#d-date', root); if (dd) dd.value = day; } // show that day's report
+          setTimeout(() => { drawExp(); drawTill(); drawDaily(); }, 900);
         };
         setKind(kind);
       },

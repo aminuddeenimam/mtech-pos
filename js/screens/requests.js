@@ -2,7 +2,7 @@
 // or says it cannot. Red dot = requests waiting for this branch to answer.
 import { icon } from '../icons.js';
 import { $, esc, naira, N, toast, modal, fmtDateTime, emptyState } from '../util.js';
-import { S, on, get, post, refresh, productList, qtyOf, branchName, isOwner, pollNotes } from '../store.js';
+import { S, on, get, post, refresh, productList, qtyOf, branchName, isOwner, pollNotes, resetDevice } from '../store.js';
 
 const STATUS = { open: ['Waiting', 'warn'], sent: ['Sent — on the way', 'info'], received: ['Received', 'ok'], declined: ['Declined', 'bad'], cancelled: ['Cancelled', 'grey'] };
 const others = () => S.locations.filter((l) => l.active !== false && l.id !== S.branchId);
@@ -99,7 +99,7 @@ export function newRequest({ after, items = [], toLocationId } = {}) {
         try {
           const r = await post('/requests', { clientId: 'rq' + Date.now(), toLocationId: to, note: g('#q-note').value, lines: lines.map((l) => ({ productId: l.p.id, qty: l.qty })) });
           toast(`Request ${r.request.request_no} sent to ${branchName(to)}`, 'ok'); close(); if (after) after();
-        } catch (e) { toast(e.message, 'bad'); btn.disabled = false; }
+        } catch (e) { toast(e.message, 'bad'); btn.disabled = false; if (e.code === 'STALE_ITEM') { await resetDevice(); close(); } }
       };
       drawTo(); drawLines();
     },

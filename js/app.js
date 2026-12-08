@@ -101,9 +101,11 @@ function forceNewPassword(current, onDone) {
     body: `<p class="small muted" style="margin-top:0">This password was set by someone else. For your safety, choose your own now: <b>at least 8 characters, with letters and numbers</b>. Don't share it with anyone.</p>
       <div class="col"><label class="field"><span>New password</span><input class="input" type="password" id="fp1" autocomplete="new-password"></label>
       <label class="field"><span>Repeat new password</span><input class="input" type="password" id="fp2" autocomplete="new-password"></label></div>`,
-    foot: '<button class="btn primary" id="fp-ok">Save new password</button>',
+    foot: '<button class="btn" id="fp-cancel" style="margin-right:auto">Sign in with another account</button><button class="btn primary" id="fp-ok">Save new password</button>',
     onOpen: (m, close) => {
       m.querySelector('.x').classList.add('hide');
+      // leave without choosing: back to the sign-in screen (this account will be asked again next time)
+      m.querySelector('#fp-cancel').onclick = async () => { close(); await logout(true); renderLogin(); };
       m.querySelector('#fp-ok').onclick = async () => {
         const a = m.querySelector('#fp1').value; const b = m.querySelector('#fp2').value;
         if (a.length < 8 || !/[a-zA-Z]/.test(a) || !/[0-9]/.test(a)) return toast('At least 8 characters, with letters and numbers', 'bad');
