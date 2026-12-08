@@ -2,7 +2,7 @@
 // Type to search → pick from the drop-down → price (owner's price or selling price) × qty = line total → grand total
 import { icon } from '../icons.js';
 import { $, esc, N, int, naira, toast, modal, emptyState, fmtDateTime, debounce } from '../util.js';
-import { S, on, productList, qtyOf, get, post, refresh, branchName, isOwner } from '../store.js';
+import { S, on, productList, qtyOf, get, post, refresh, resetDevice, branchName, isOwner } from '../store.js';
 import { printReport } from '../print.js';
 
 export async function render(root) {
@@ -110,7 +110,11 @@ function newTransfer(after) {
           const { transfer } = await post('/transfers', { clientId: 'tr' + Date.now(), toLocationId: Number(m.querySelector('#t-to').value), note: m.querySelector('#t-n').value, priceMode: mode,
             lines: lines.map((l) => ({ productId: l.p.id, qty: N(l.qty), unitPrice: N(l.price) })) });
           await refresh(); toast(`Sent ${transfer.transfer_no} — the other branch confirms when it arrives`, 'ok'); close(); after(); openTransfer(transfer.id, after);
-        } catch (e) { toast(e.message, 'bad'); btn.disabled = false; }
+        } catch (e) {
+          btn.disabled = false;
+          if (e.code === 'STALE_ITEM') { toast('This device had an old item list. Refreshing — please add the items again.', 'bad'); await resetDevice(); close(); after(); return; }
+          toast(e.message, 'bad');
+        }
       };
       drawLines(); setTimeout(() => q.focus(), 80);
     },

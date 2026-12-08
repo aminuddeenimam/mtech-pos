@@ -144,6 +144,8 @@ export async function checkAI() {
 
 // ---------- Pull (server → device) ----------
 export async function pull(full = false) {
+  // one clean reload of the item list on every device after this update (removes items left over from before a reset)
+  if (!localStorage.getItem('mtech_clean_v1')) full = true;
   const since = full ? null : S.lastSync;
   const q = since ? `/sync/pull?since=${encodeURIComponent(since)}` : '/sync/pull';
   const d = await api(withLoc(q, isOwner() ? S.branchId : null));
@@ -153,6 +155,10 @@ export async function pull(full = false) {
     for (const [k, s] of S.sales) if (!s.pending) S.sales.delete(k);
     await idb.clear('sales');
     for (const s of S.sales.values()) tx.push(idb.put('sales', s));
+    // a full copy is the whole truth: drop items, stock and suppliers the server no longer has
+    for (const k of ['products', 'stock', 'suppliers']) { S[k].clear(); await idb.clear(k); }
+    for (const [k, c] of S.customers) if (typeof k !== 'string' || !k.startsWith('c:')) S.customers.delete(k); // keep ones not yet sent
+    await idb.clear('customers'); for (const c of S.customers.values()) tx.push(idb.put('customers', c));
   }
   for (const p of d.products) S.products.set(p.id, p);
   for (const s of d.stock) { const row = { ...s, key: `${s.product_id}:${s.location_id}` }; S.stock.set(row.key, row); }
@@ -184,6 +190,7 @@ export async function pull(full = false) {
     idb.put('kv', d.serverTime, 'lastSync'),
   );
   await Promise.all(tx);
+  if (d.full) localStorage.setItem('mtech_clean_v1', '1');
   // Re-apply anything still waiting to be sent so the screen shows it
   for (const op of S.outbox) applyLocal(op, true);
   emit('data');
