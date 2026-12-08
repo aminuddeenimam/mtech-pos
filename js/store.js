@@ -388,11 +388,30 @@ export async function refresh() { try { await syncNow(); } catch { /* offline */
 //      blue dot = unread message (request declined, items received…). New ones pop up once.
 S.notes = { notifications: [], counts: { requests: 0, transfers: 0, action: 0, unread: 0 } };
 let notesBusy = false;
+// pop up a new chat message once (not on the first check after opening the app)
+function chatPop(m) {
+  const key = `mtech_chat_seen_${S.user.id}`;
+  const first = localStorage.getItem(key) === null;
+  const seen = Number(localStorage.getItem(key) || 0);
+  if (first) { localStorage.setItem(key, String(m ? m.id : 1)); return; } // old messages: dot only, no pop-up
+  if (m && m.id > seen) {
+    localStorage.setItem(key, String(m.id));
+    window.dispatchEvent(new CustomEvent('mtech:chat-new', { detail: m }));
+  }
+}
+export function chatSeen(id) { // the chat screen shows these already
+  if (!S.user) return; const key = `mtech_chat_seen_${S.user.id}`;
+  if (id > Number(localStorage.getItem(key) || 0)) localStorage.setItem(key, String(id));
+}
 export async function pollNotes() {
-  if (!S.user || S.mustChange || role() === 'viewer' || !S.online || notesBusy) return;
+  if (!S.user || S.mustChange || !S.online || notesBusy) return;
   notesBusy = true;
   try {
-    const d = await get('/notifications');
+    // price-check accounts only have the chat
+    const d = role() === 'viewer'
+      ? await get('/chat/unread').then((c) => ({ notifications: [], counts: { chat: c.unread }, chatLatest: c.latest }))
+      : await get('/notifications');
+    chatPop(d.chatLatest);
     const key = `mtech_note_seen_${S.user.id}_${S.branchId || 0}`;
     const first = localStorage.getItem(key) === null; // first check on this device: show dots, no pop-ups for old news
     const seen = Number(localStorage.getItem(key) || 0);

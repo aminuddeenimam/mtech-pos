@@ -20,12 +20,13 @@ const SCREENS = {
   reports: { title: 'Reports', icon: 'chart', load: () => import('./screens/reports.js') },
   settings: { title: 'Settings', icon: 'settings', load: () => import('./screens/settings.js') },
   lookup: { title: 'Price check', icon: 'search', viewer: true, load: () => import('./screens/lookup.js') },
+  chat: { title: 'Chat', icon: 'chat', everyone: true, load: () => import('./screens/chat.js') },
 };
 // Viewers (shop members) only get Price check; everyone else gets every screen their role allows
-const allowed = (k) => !!SCREENS[k] && (isViewer() ? k === 'lookup' : !SCREENS[k].viewer && !(SCREENS[k].manager && !isManager()));
+const allowed = (k) => !!SCREENS[k] && (SCREENS[k].everyone || (isViewer() ? k === 'lookup' : !SCREENS[k].viewer && !(SCREENS[k].manager && !isManager())));
 const home = () => (isViewer() ? 'lookup' : 'dashboard');
 const NAV = [
-  ['dashboard', 'sell', 'sales', 'customers'],
+  ['dashboard', 'sell', 'sales', 'customers', 'chat'],
   ['products', 'purchasing', 'transfers', 'requests', 'stocktake', 'faulty'],
   ['till', 'reports', 'settings'],
 ];
@@ -122,7 +123,7 @@ function forceNewPassword(current, onDone) {
 function navLink(key) {
   const s = SCREENS[key];
   if (!allowed(key)) return '';
-  return `<a href="#/${key}" data-nav="${key}">${icon(s.icon)}<span>${s.title}</span>${key === 'settings' ? '<i class="badge hide" id="sync-badge"></i>' : ''}${['requests', 'transfers'].includes(key) ? `<i class="ndot n hide" data-dot="${key}"></i>` : ''}</a>`;
+  return `<a href="#/${key}" data-nav="${key}">${icon(s.icon)}<span>${s.title}</span>${key === 'settings' ? '<i class="badge hide" id="sync-badge"></i>' : ''}${['requests', 'transfers'].includes(key) ? `<i class="ndot n hide" data-dot="${key}"></i>` : key === 'chat' ? '<i class="ndot n blue hide" data-dot="chat"></i>' : ''}</a>`;
 }
 
 function renderShell() {
@@ -132,7 +133,7 @@ function renderShell() {
     <aside class="sidebar">
       <div class="brand"><img src="icons/crest.png" alt=""><div><b>M-Tech POS</b><span>General Merchandise</span></div></div>
       <nav class="nav">
-        ${isViewer() ? navLink('lookup') : NAV.map((g, i) => `<div class="nav-label">${NAV_LABELS[i]}</div>${g.map(navLink).join('')}`).join('<div class="nav-sep"></div>')}
+        ${isViewer() ? navLink('lookup') + navLink('chat') : NAV.map((g, i) => `<div class="nav-label">${NAV_LABELS[i]}</div>${g.map(navLink).join('')}`).join('<div class="nav-sep"></div>')}
       </nav>
       <div class="sidebar-foot">
         <div class="card tight flat full" style="background:var(--gold-soft);border:0">
@@ -149,6 +150,7 @@ function renderShell() {
         </div>
         <div class="tools">
           ${isOwner() ? `<select class="input hide-sm" id="branch-sel" style="width:auto;padding:10px 12px;border-radius:14px">${S.locations.filter((l) => l.active !== false).map((l) => `<option value="${l.id}" ${l.id === S.branchId ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>` : `<span class="pill gold hide-sm">${icon('store')}${esc((branch() || {}).name || '')}</span>`}
+          <a class="icon-btn bell" id="chat-btn" href="#/chat" title="Chat — all branches">${icon('chat')}<i class="ndot n blue hide" data-dot="chat" style="top:-4px;right:-4px"></i></a>
           ${isViewer() ? '' : `<button class="icon-btn bell" id="bell" title="Notifications">${icon('bell')}<i class="ndot hide" id="bell-dot"></i></button>`}
           <button class="icon-btn" id="sync-btn" title="Sync now">${icon('refresh')}</button>
           <span class="hide-sm">${themeToggle()}</span>
@@ -242,7 +244,7 @@ export async function go(route) {
   if (!allowed(key)) { key = home(); qs = ''; }
   const want = '#/' + key + (qs ? '?' + qs : '');
   if (location.hash !== want) { history.replaceState(null, '', want); }
-  current = key;
+  current = key; drawDots();
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === key));
   $('#page-title').textContent = SCREENS[key].title;
   document.body.classList.toggle('selling', key === 'sell');
@@ -296,7 +298,7 @@ window.addEventListener('mtech:logout', () => {
 on((what) => { if (['sync', 'online', 'data', 'ai'].includes(what)) updateStatus(); if (what === 'notes') drawDots(); if (what === 'auth' && !S.user) renderLogin(); });
 
 // ---------- Notifications: red dot = waiting for this branch, blue dot = unread message ----------
-const dotCount = (k) => { const c = (S.notes || {}).counts || {}; return k === 'requests' ? c.requests || 0 : k === 'transfers' ? c.transfers || 0 : 0; };
+const dotCount = (k) => { const c = (S.notes || {}).counts || {}; return k === 'requests' ? c.requests || 0 : k === 'transfers' ? c.transfers || 0 : k === 'chat' ? (current === 'chat' ? 0 : c.chat || 0) : 0; };
 function drawDots() {
   const c = (S.notes || {}).counts || {};
   $$('[data-dot]').forEach((d) => {
@@ -337,6 +339,21 @@ function notesPanel() {
   });
 }
 // pop-up when something new arrives
+window.addEventListener('mtech:chat-new', (e) => {
+  const m = e.detail; if (!m || !S.user || current === 'chat') return;
+  document.querySelectorAll('.note-pop').forEach((x) => x.remove());
+  const pop = document.createElement('div');
+  pop.className = 'note-pop'; pop.innerHTML = `<div class="row" style="gap:12px;align-items:flex-start">${icon('chat')}
+    <div class="grow"><b>${esc(m.user_name)}${m.location_name ? ` · ${esc(m.location_name)}` : ''}</b><div class="small" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.5em;overflow:hidden">${esc(m.body)}</div>${m.more ? `<div class="tiny muted">+${m.more} more</div>` : ''}</div>
+    <button class="icon-btn x" aria-label="Close">${icon('x')}</button></div>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn sm" data-later>Later</button><button class="btn sm primary" data-open>Open chat</button></div>`;
+  document.body.appendChild(pop);
+  const shut = () => { pop.classList.add('out'); setTimeout(() => pop.remove(), 250); };
+  pop.querySelector('.x').onclick = shut; pop.querySelector('[data-later]').onclick = shut;
+  pop.querySelector('[data-open]').onclick = () => { shut(); location.hash = '#/chat'; };
+  setTimeout(shut, 12000);
+});
+
 window.addEventListener('mtech:notes-new', (e) => {
   const list = e.detail || []; if (!list.length || !S.user) return;
   const n = list[0];

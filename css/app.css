@@ -565,3 +565,29 @@ select option:checked { background: #c9a23f; color: #0b1f3a; }
 [data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, #f1d891, #e5c66e); background-clip: padding-box; border: 2px solid transparent; }
 .content::-webkit-scrollbar, .scroll::-webkit-scrollbar { width: 10px; height: 10px; }
 .chips::-webkit-scrollbar { display: none; }
+
+/* ---------- Chat (all branches) ---------- */
+.chat-card { display: flex; flex-direction: column; height: calc(100dvh - 190px); min-height: 420px; }
+.chat-list { flex: 1; overflow-y: auto; padding: 6px 4px 10px; overscroll-behavior: contain; }
+.chat-form { display: flex; gap: 10px; align-items: flex-end; padding-top: 10px; border-top: 1px solid var(--line); }
+.chat-form textarea { resize: none; min-height: 46px; max-height: 140px; line-height: 1.4; }
+.chat-form .btn { height: 46px; flex: none; }
+.day-sep { text-align: center; margin: 14px 0 8px; }
+.day-sep span { font-size: .72rem; font-weight: 700; padding: 4px 12px; border-radius: 99px; background: var(--input); opacity: .8; }
+.cmsg { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; max-width: 100%; }
+.cmsg.grouped { margin-top: 3px; padding-left: 40px; }
+.cmsg.mine { justify-content: flex-end; padding-left: 0; }
+.cmsg .avatar.sm { width: 32px; height: 32px; border-radius: 11px; font-size: .75rem; }
+.cmsg .bub { max-width: min(560px, 78%); padding: 8px 12px 6px; border-radius: 16px 16px 16px 6px; background: var(--input); border: 1px solid var(--line); }
+.cmsg.mine .bub { border-radius: 16px 16px 6px 16px; background: linear-gradient(135deg, var(--gold-2, #f3d27a), var(--gold)); color: #1d1606; border-color: transparent; }
+.cmsg .who { font-size: .76rem; font-weight: 800; margin-bottom: 2px; }
+.cmsg .who span { font-weight: 600; opacity: .65; }
+.cmsg .txt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.42; }
+.cmsg .txt a { color: inherit; text-decoration: underline; }
+.cmsg .txt.removed { font-style: italic; opacity: .6; }
+.cmsg .meta { font-size: .68rem; opacity: .6; text-align: right; margin-top: 2px; }
+.link-btn { background: none; border: 0; padding: 0 0 0 6px; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+@media (max-width: 760px) {
+  .chat-card { height: calc(100dvh - 210px); padding: 12px; }
+  .cmsg .bub { max-width: 86%; }
+}
