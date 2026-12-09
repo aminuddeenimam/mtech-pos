@@ -591,3 +591,12 @@ select option:checked { background: #c9a23f; color: #0b1f3a; }
   .chat-card { height: calc(100dvh - 210px); padding: 12px; }
   .cmsg .bub { max-width: 86%; }
 }
+
+/* stock-take money choices */
+.st-q { margin: 16px 0 8px; font-size: .92rem; }
+.choice-list { display: grid; gap: 8px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--input); cursor: pointer; }
+.choice input { margin-top: 3px; accent-color: var(--gold); flex: none; }
+.choice b { display: block; font-size: .9rem; }
+.choice small { display: block; opacity: .7; font-size: .76rem; margin-top: 1px; }
+.choice:has(input:checked) { border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-soft); }
