@@ -1,18 +1,18 @@
 // FAULTY ITEMS — parts that came back faulty (returns, edits, warranty swaps) or broke in the shop.
 // They are kept out of sellable stock until sent back to the supplier, written off, or repaired (back to stock).
 import { icon } from '../icons.js';
-import { $, esc, naira, N, toast, modal, fmtDateTime, fmtDate, emptyState } from '../util.js';
-import { S, get, post, put, refresh, isManager, isOwner, productList, qtyOf, branchName } from '../store.js';
+import { $, esc, naira, N, int, toast, modal, fmtDateTime, fmtDate, emptyState, confirmBox } from '../util.js';
+import { S, get, post, put, del, refresh, isManager, isOwner, productList, qtyOf, branchName } from '../store.js';
 import { printReport } from '../print.js';
 
-const STATUS = { held: ['In the shop', 'warn'], supplier: ['Sent to supplier', 'info'], written_off: ['Written off', 'grey'], repaired: ['Repaired → stock', 'ok'] };
+const STATUS = { held: ['In the shop', 'warn'], supplier: ['Sent to supplier', 'info'], written_off: ['Written off', 'grey'], repaired: ['Repaired → stock', 'ok'], good: ['Good return → stock', 'ok'] };
 const SOURCE = { return: 'Return', edit: 'Invoice edit', replace: 'Warranty swap', shop: 'Broke in shop' };
 
 export async function render(root) {
   let tab = 'held';
   root.innerHTML = `
     <div class="row wrap between" style="margin-bottom:14px;gap:10px">
-      <div class="tabs" id="tabs">${Object.entries({ held: 'In the shop', supplier: 'Sent to supplier', written_off: 'Written off', repaired: 'Repaired', all: 'All' }).map(([k, v]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${v}</button>`).join('')}</div>
+      <div class="tabs" id="tabs">${Object.entries({ held: 'In the shop', supplier: 'Sent to supplier', written_off: 'Written off', repaired: 'Repaired', good: 'Good returns', all: 'All' }).map(([k, v]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${v}</button>`).join('')}</div>
       <div class="row" style="gap:8px"><button class="btn" id="pr">${icon('print')}Print list</button>${isManager() ? `<button class="btn primary" id="add">${icon('plus')}Record damaged item</button>` : ''}</div>
     </div>
     <div class="grid g3 keep2 stagger" id="tiles" style="margin-bottom:14px"></div>
@@ -35,7 +35,7 @@ export async function render(root) {
       <td class="hide-sm small">${esc(d.reason || '')}${d.status_note ? `<div class="tiny muted">${esc(d.status_note)}</div>` : ''}</td>
       ${isOwner() ? `<td class="hide-sm small">${esc(d.location_name)}</td>` : ''}
       <td><span class="pill ${STATUS[d.status][1]}">${STATUS[d.status][0]}</span></td>
-      <td class="num">${isManager() && d.status !== 'repaired' ? `<button class="btn sm" data-act>${icon('edit')}Update</button>` : ''}</td></tr>`).join('')
+      <td class="num">${isManager() ? `<button class="btn sm" data-act>${icon('edit')}${d.status === 'repaired' || d.status === 'good' ? 'Correct' : 'Update'}</button>` : ''}</td></tr>`).join('')
       || `<tr><td colspan="7">${emptyState('shield', tab === 'held' ? 'No faulty items in the shop' : 'Nothing here', 'Faulty parts from returns, edits and warranty swaps appear here.')}</td></tr>`;
   }
 
@@ -52,13 +52,32 @@ export async function render(root) {
   function update(d) {
     modal({
       title: `${esc(d.name)} × ${d.qty}`,
-      body: `<p class="small muted" style="margin-top:0">${esc(SOURCE[d.source] || '')} ${esc(d.ref || '')} · ${esc(d.reason || '')}</p>
-        <div class="tabs" id="u-s" style="margin-bottom:12px">${['supplier', 'written_off', 'repaired', 'held'].filter((k) => k !== d.status).map((k, i) => `<button data-s="${k}" class="${i === 0 ? 'on' : ''}">${STATUS[k][0]}</button>`).join('')}</div>
+      body: `<p class="small muted" style="margin-top:0">${esc(SOURCE[d.source] || '')} ${esc(d.ref || '')} · ${esc(d.reason || '')} · now: <b>${STATUS[d.status][0]}</b></p>
+        <div class="tabs" id="u-s" style="margin-bottom:12px;flex-wrap:wrap">${['good', 'repaired', 'supplier', 'written_off', 'held'].filter((k) => k !== d.status).map((k, i) => `<button data-s="${k}" class="${i === 0 ? 'on' : ''}">${k === 'good' ? 'Not faulty — good return' : STATUS[k][0]}</button>`).join('')}</div>
         <label class="field"><span>Note (e.g. supplier name, waybill)</span><input class="input" id="u-n"></label>
-        <p class="small muted" id="u-h"></p>`,
+        <p class="small muted" id="u-h"></p>
+        <details class="fix-box"><summary>Fix this record (made by mistake?)</summary>
+          <div class="form-grid" style="margin-top:10px"><label class="field"><span>How many are really faulty</span><input class="input" id="u-q" type="number" min="1" max="${d.qty}" value="${d.qty}"></label>
+          <label class="field"><span>Reason</span><input class="input" id="u-r" value="${esc(d.reason || '')}"></label></div>
+          <p class="tiny muted" style="margin:4px 0 8px">Lowering the number puts the others back into sellable stock.</p>
+          <div class="row" style="gap:8px"><button class="btn sm" id="u-edit">${icon('check')}Save fix</button><button class="btn sm danger" id="u-del">${icon('trash')}Delete this record</button></div>
+        </details>`,
       foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="u-ok">Save</button>',
       onOpen: (m, close) => {
-        const help = () => { const s = m.querySelector('#u-s .on').dataset.s; m.querySelector('#u-h').textContent = s === 'repaired' ? `${d.qty} will go back into sellable stock.` : s === 'written_off' ? 'It stays out of stock — counted as a loss.' : s === 'supplier' ? 'Sent back to the supplier for a replacement or credit.' : 'Still in the shop.'; };
+        const inStock = (s) => s === 'repaired' || s === 'good';
+        const help = () => {
+          const s = m.querySelector('#u-s .on').dataset.s; const from = inStock(d.status); const to = inStock(s);
+          const move = !from && to ? ` ${d.qty} go back into sellable stock.` : from && !to ? ` ${d.qty} come out of sellable stock again.` : ' Stock does not change.';
+          m.querySelector('#u-h').textContent = (s === 'good' ? 'It was not faulty (customer changed their mind, wrong item…).' : s === 'repaired' ? 'Fixed and ready to sell.' : s === 'written_off' ? 'Counted as a loss.' : s === 'supplier' ? 'Sent back to the supplier for a replacement or credit.' : 'Still in the shop as faulty.') + move;
+        };
+        m.querySelector('#u-edit').onclick = async () => {
+          try { await put(`/damaged/${d.id}/edit`, { qty: int(m.querySelector('#u-q').value), reason: m.querySelector('#u-r').value }); close(); toast('Record fixed', 'ok'); await refresh(); load(); } catch (e) { toast(e.message, 'bad'); }
+        };
+        m.querySelector('#u-del').onclick = async () => {
+          const back = !inStock(d.status);
+          if (!(await confirmBox('Delete this faulty record?', `Only if it was recorded by mistake.${back ? ` ${d.qty} × ${d.name} go back into sellable stock.` : ''} The change is kept in the history.`, { ok: 'Delete', danger: true }))) return;
+          try { await del(`/damaged/${d.id}`); close(); toast('Deleted', 'ok'); await refresh(); load(); } catch (e) { toast(e.message, 'bad'); }
+        };
         m.querySelector('#u-s').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; m.querySelectorAll('#u-s button').forEach((x) => x.classList.toggle('on', x === b)); help(); };
         help();
         m.querySelector('#u-ok').onclick = async () => {

@@ -609,3 +609,5 @@ select option:checked { background: #c9a23f; color: #0b1f3a; }
 .co-side .btn { margin-top: 6px; justify-self: start; }
 .co-row { display: flex; justify-content: space-between; gap: 10px; font-size: .86rem; }
 .co-row.big { font-size: .98rem; border-top: 1px dashed var(--line); padding-top: 4px; }
+.fix-box { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 14px; }
+.fix-box summary { cursor: pointer; font-weight: 700; font-size: .86rem; }
