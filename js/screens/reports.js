@@ -1,7 +1,7 @@
 // REPORTS — overview, mark-up, debtors, stock value, staff, slow sellers
 import { icon } from '../icons.js';
-import { $, $$, esc, naira, N, int, compact, emptyState, fmtDate, fmtDateTime, isoDate, dayStart, monthStart, animateCounts, downloadCSV, toast } from '../util.js';
-import { S, isManager, isOwner, get, getAll, setting } from '../store.js';
+import { $, $$, esc, naira, N, int, compact, emptyState, fmtDate, fmtDateTime, isoDate, dayStart, monthStart, animateCounts, downloadCSV, toast, modal, confirmBox } from '../util.js';
+import { S, isManager, isOwner, get, getAll, setting, post, del } from '../store.js';
 import { areaChart, barChart, donutChart, PIE_COLORS } from '../chart.js';
 import { printReport } from '../print.js';
 import { openCustomer } from './customers.js';
@@ -204,23 +204,76 @@ export async function render(root) {
     $('#exp-top', body).onclick = () => downloadCSV('best-sellers.csv', [['Product', 'Qty', 'Revenue', ...(m ? ['Profit'] : [])], ...r.topProducts.map((p) => [p.name, p.qty, N(p.revenue), ...(m ? [N(p.profit)] : [])])]);
   }
 
+  // Cash out mark-up: balances since the start (not limited to the dates above), and the history of cash-outs
+  async function cashOut() {
+    const box = $('#cashout', body); if (!box) return;
+    box.innerHTML = '<div class="skel" style="height:120px;margin-top:16px"></div>';
+    try {
+      const loc = isOwner() ? '' : `?locationId=${S.branchId}`;
+      const [bal, hist] = await Promise.all([get(`/markup/balance${loc}`), get(`/markup/payouts${loc}`)]);
+      const owner = isOwner();
+      const side = (b, k, label) => b[k] ? `<div class="co-side"><div class="tiny muted">${label}</div>
+          <div class="co-row"><span>Earned (paid)</span><b class="num">${naira(b[k].earned)}</b></div>
+          <div class="co-row"><span>Cashed out</span><b class="num">− ${naira(b[k].cashedOut)}</b></div>
+          <div class="co-row big"><span>Available</span><b class="num ${b[k].available < 0 ? 'diff-neg' : 'diff-pos'}">${naira(b[k].available)}</b></div>
+          ${N(b[k].receivable) ? `<div class="co-row"><span class="muted">Receivable (unpaid invoices)</span><span class="num muted">${naira(b[k].receivable)}</span></div>` : ''}
+          <button class="btn sm ${k === 'owner' ? 'gold' : 'primary'}" data-co="${k}" data-loc="${b.id}" ${b[k].available > 0 && !(owner && k === 'branch') ? '' : 'disabled'}>${icon('wallet')}Cash out</button></div>` : '';
+      box.innerHTML = `<div class="card" style="margin-top:16px"><div class="card-head"><h3>${icon('wallet')} Cash out mark-up</h3><span class="small muted" style="margin-left:auto">All time, not only the dates above</span></div>
+        <p class="small muted" style="margin-top:-6px">Only mark-up on paid invoices can be cashed out.${owner ? ' Your side is the CEO share of each branch.' : ` The CEO's side is ${bal.ceoSharePct}%; the rest is the shop's.`}</p>
+        <div class="co-grid">${bal.branches.filter((b) => !owner || N(b.owner.earned) || N(b.owner.receivable) || N(b.owner.cashedOut)).map((b) => `<div class="co-branch"><b>${esc(b.name)}</b><div class="co-sides">${side(b, 'owner', "CEO's share")}${side(b, 'branch', "Shop's mark-up")}</div></div>`).join('') || emptyState('coins', 'No mark-up earned yet')}</div>
+        <h4 style="margin:18px 0 8px">Cash-out history</h4>
+        ${hist.payouts.length ? `<div class="table-wrap"><table class="t responsive"><thead><tr><th>Date</th><th>For</th><th>Branch</th><th class="r">Amount</th><th>How</th><th></th></tr></thead><tbody>
+          ${hist.payouts.map((x) => `<tr><td class="small">${fmtDateTime(x.timestamp)}<div class="tiny muted">by ${esc(x.user_name || '')}</div></td><td>${x.party === 'owner' ? '<span class="pill warn">CEO</span>' : '<span class="pill info">Shop</span>'}${x.note ? `<div class="tiny muted">${esc(x.note)}</div>` : ''}</td>
+            <td class="small">${esc(x.location_name)}</td><td class="r num"><b>${naira(x.amount)}</b></td><td class="small">${esc(x.method)}</td>
+            <td class="r"><button class="btn sm ghost" data-undo="${x.id}" title="Remove a wrong entry">${icon('x')}</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="small muted">No cash-outs yet.</p>'}</div>`;
+      box.onclick = async (e) => {
+        const c = e.target.closest('[data-co]'); const u = e.target.closest('[data-undo]');
+        if (c) {
+          const b = bal.branches.find((x) => x.id === Number(c.dataset.loc)); const k = c.dataset.co; const avail = b[k].available;
+          modal({
+            title: k === 'owner' ? `Cash out CEO share — ${esc(b.name)}` : `Cash out shop's mark-up — ${esc(b.name)}`,
+            body: `<p style="margin-top:0">Available: <b>${naira(avail)}</b></p>
+              <div class="form-grid"><label class="field"><span>Amount (₦)</span><input class="input big" id="co-a" type="number" min="1" max="${avail}" value="${Math.floor(avail)}"></label>
+              <label class="field"><span>How</span><select class="input" id="co-m"><option value="cash">Cash</option><option value="transfer">Transfer</option><option value="pos">POS</option><option value="other">Other</option></select></label></div>
+              <label class="field"><span>Note (optional)</span><input class="input" id="co-n" maxlength="200" placeholder="${k === 'owner' ? 'e.g. Weekly CEO share' : 'e.g. Taken by the shop occupant'}"></label>`,
+            foot: '<button class="btn" data-close>Cancel</button><button class="btn gold" id="co-ok">Save cash-out</button>',
+            onOpen: (m, close) => {
+              m.querySelector('#co-ok').onclick = async () => {
+                try {
+                  await post('/markup/payouts', { clientId: 'mp' + Date.now(), party: k, locationId: b.id, amount: N(m.querySelector('#co-a').value), method: m.querySelector('#co-m').value, note: m.querySelector('#co-n').value.trim() });
+                  close(); toast('Cash-out saved', 'ok'); cashOut();
+                } catch (err) { toast(err.message, 'bad'); }
+              };
+            },
+          });
+        }
+        if (u) {
+          if (!(await confirmBox('Remove this cash-out?', 'Only for a wrong entry. The amount goes back to "available".', { ok: 'Remove', danger: true }))) return;
+          try { await del(`/markup/payouts/${u.dataset.undo}`); toast('Removed', 'ok'); cashOut(); } catch (err) { toast(err.message, 'bad'); }
+        }
+      };
+    } catch (e) { box.innerHTML = `<div class="card" style="margin-top:16px">${emptyState('wifiOff', 'Needs internet', e.message)}</div>`; }
+  }
+
   async function markup() {
     const r = await fetchR(`/reports/markup?${q()}`);
     if (r.ownerView) {
-      body.innerHTML = `<p class="small muted" style="margin-top:0">Mark-up is managed by each branch. You see only the CEO's share: <b>${r.ceoSharePct}%</b> of each branch's mark-up${r.ceoSharePct ? '' : ' (set it in Settings → Sales rules)'}.</p>
-        <div class="grid g3 keep2 stagger">${tile('coins', 'i-gold', 'CEO share of mark-up', r.ceoShare, 'compact', `${r.ceoSharePct}% of branch mark-up`)}</div>
-        <div class="grid g2" style="margin-top:16px"><div class="card"><div class="card-head"><h3>CEO share by branch</h3></div><div class="list">${r.branches.map((b) => `<div class="li"><div class="grow"><b class="small">${esc(b.name)}</b></div><b class="num">${naira(b.ceo_share)}</b></div>`).join('') || emptyState('tag', 'Nothing yet')}</div></div>
-        <div class="card"><div class="card-head"><h3>CEO share by day</h3></div><div id="mk"></div></div></div>`;
-      animateCounts(body);
+      body.innerHTML = `<p class="small muted" style="margin-top:0">Mark-up is managed by each branch. You see only the CEO's share: <b>${r.ceoSharePct}%</b> of each branch's mark-up${r.ceoSharePct ? '' : ' (set it in Settings → Sales rules)'}. It counts only on what customers have <b>paid</b>; the share on unpaid invoices is shown as receivable.</p>
+        <div class="grid g3 keep2 stagger">${tile('coins', 'i-gold', 'CEO share earned (paid)', r.ceoShare, 'compact', `${r.ceoSharePct}% of branch mark-up`)}
+          ${tile('clock', 'i-violet', 'CEO share receivable', r.ceoShareReceivable || 0, 'compact', 'On invoices not yet paid')}</div>
+        <div class="grid g2" style="margin-top:16px"><div class="card"><div class="card-head"><h3>CEO share by branch</h3></div><div class="list">${r.branches.map((b) => `<div class="li"><div class="grow"><b class="small">${esc(b.name)}</b>${N(b.ceo_share_receivable) ? `<div class="tiny muted">+ ${naira(b.ceo_share_receivable)} receivable</div>` : ''}</div><b class="num">${naira(b.ceo_share)}</b></div>`).join('') || emptyState('tag', 'Nothing yet')}</div></div>
+        <div class="card"><div class="card-head"><h3>CEO share by day</h3></div><div id="mk"></div></div></div>
+        <div id="cashout"></div>`;
+      animateCounts(body); cashOut();
       areaChart($('#mk', body), r.byDay.map((d) => ({ label: fmtDate(d.day, { year: false }), value: N(d.ceo_share) })), { color: 'var(--gold)' });
       return;
     }
     const t = r.totals;
-    body.innerHTML = `<p class="small muted" style="margin-top:0">Mark-up = selling above the owner's price. It belongs to this branch; <b>${r.ceoSharePct}%</b> of it is the CEO's share. Under-selling = selling below the owner's price.</p>
+    body.innerHTML = `<p class="small muted" style="margin-top:0">Mark-up = selling above the owner's price. It belongs to this branch; <b>${r.ceoSharePct}%</b> of it is the CEO's share. Mark-up counts only on what customers have <b>paid</b> — on unpaid (credit or layaway) invoices it is <b>receivable</b> until they pay.</p>
     <div class="grid g4 keep2 stagger">
-      ${tile('trending', 'i-gold', 'Mark-up earned', t.markup_up, 'compact', `${t.lines_above} sales lines above owner's price`)}
-      ${tile('alert', 'i-red', 'Sold below owner price', -N(t.markup_down), 'compact', `${t.lines_below} lines`)}
-      ${tile('coins', 'i-green', 'Net mark-up', t.markup_net, 'compact', `Over wholesale: ${naira(t.over_wholesale)}`)}
+      ${tile('trending', 'i-gold', 'Mark-up earned (paid)', t.markup_up, 'compact', `${t.lines_above} sales lines above owner's price`)}
+      ${tile('clock', 'i-violet', 'Receivable mark-up', t.receivable_net, 'compact', `CEO ${naira(t.ceo_share_receivable)} · branch ${naira(t.branch_receivable)}`)}
+      ${tile('coins', 'i-green', 'Net mark-up earned', t.markup_net, 'compact', `Below owner price: ${naira(-N(t.markup_down))}`)}
       ${tile('users', 'i-violet', 'CEO share', t.ceo_share, 'compact', `${r.ceoSharePct}% · branch keeps ${naira(t.branch_keeps)}`)}
     </div>
     <div class="grid g2" style="margin-top:16px">
@@ -231,8 +284,9 @@ export async function render(root) {
     <div class="grid g2" style="margin-top:16px">
       <div class="card"><div class="card-head"><h3>Products with most mark-up</h3></div><div class="list">${r.products.filter((p) => N(p.markup_net)).slice(0, 12).map((p, i) => `<div class="li"><span class="rank">${i + 1}</span><div class="grow"><b class="small">${esc(p.name)}</b><div class="tiny muted">${p.qty} sold · over wholesale ${naira(p.over_wholesale)}</div></div><b class="num small ${N(p.markup_net) < 0 ? 'diff-neg' : 'diff-pos'}">${naira(p.markup_net)}</b></div>`).join('') || emptyState('tag', 'No mark-up yet')}</div></div>
       <div class="card"><div class="card-head"><h3>Sold below owner's price</h3></div><div class="list">${r.belowOwnerPrice.map((b) => `<div class="li"><div class="grow"><b class="small">${esc(b.name)} × ${b.qty}</b><div class="tiny muted">${esc(b.receipt_no)} · ${esc(b.staff || '')} · owner ${naira(b.list_price)} → sold ${naira(b.sold_at)}</div></div><b class="num small diff-neg">${naira(b.markup)}</b></div>`).join('') || emptyState('check', 'Nothing sold below price')}</div></div>
-    </div>`;
-    animateCounts(body);
+    </div>
+    <div id="cashout"></div>`;
+    animateCounts(body); cashOut();
     areaChart($('#mk', body), r.byDay.map((d) => ({ label: fmtDate(d.day, { year: false }), value: N(d.markup_net) })), { color: 'var(--gold)' });
   }
 

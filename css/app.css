@@ -600,3 +600,12 @@ select option:checked { background: #c9a23f; color: #0b1f3a; }
 .choice b { display: block; font-size: .9rem; }
 .choice small { display: block; opacity: .7; font-size: .76rem; margin-top: 1px; }
 .choice:has(input:checked) { border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-soft); }
+
+/* mark-up cash out */
+.co-grid { display: grid; gap: 12px; }
+.co-branch { padding: 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--input); }
+.co-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 8px; }
+.co-side { padding: 10px 12px; border-radius: 12px; background: var(--glass-strong); border: 1px solid var(--line); display: grid; gap: 4px; }
+.co-side .btn { margin-top: 6px; justify-self: start; }
+.co-row { display: flex; justify-content: space-between; gap: 10px; font-size: .86rem; }
+.co-row.big { font-size: .98rem; border-top: 1px dashed var(--line); padding-top: 4px; }
