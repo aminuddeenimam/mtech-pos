@@ -34,6 +34,18 @@ function drawQR(doc, qrcode, text, x, y, size) {
 }
 
 // users: [{ id, name, role, locationId, phone, staffNo, since, hasPhoto, photoAt }]
+// draw a closed shape from absolute points: ['M',x,y], ['L',x,y], ['C',x1,y1,x2,y2,x,y]
+function shape(doc, cmds, style = 'F') {
+  let cx = cmds[0][1]; let cy = cmds[0][2]; const sx = cx; const sy = cy; const segs = [];
+  for (const c of cmds.slice(1)) {
+    if (c[0] === 'L') { segs.push([c[1] - cx, c[2] - cy]); cx = c[1]; cy = c[2]; }
+    else { segs.push([c[1] - cx, c[2] - cy, c[3] - cx, c[4] - cy, c[5] - cx, c[6] - cy]); cx = c[5]; cy = c[6]; }
+  }
+  doc.lines(segs, sx, sy, [1, 1], style, true);
+}
+const LIGHT = [238, 241, 246];
+
+// users: [{ id, name, role, locationId, phone, staffNo, since, hasPhoto, photoAt }]
 export async function buildIdCards(users) {
   const { jsPDF, qrcode } = await libs();
   const biz = setting('business', { name: 'M-Tech General Merchandise', legalName: 'Muhammad M-Tech Mobile Parts Hub', phone: '' });
@@ -46,65 +58,79 @@ export async function buildIdCards(users) {
   let first = true;
   for (const u of users) {
     const photo = u.hasPhoto ? await photoOf(u.id, u.photoAt) : null;
-    const branch = u.role === 'owner' ? 'All branches' : branchName(u.locationId) || '—';
+    const branch = u.role === 'owner' ? 'All branches' : (branchName(u.locationId) || '').replace(/^M-Tech\s+/i, '') || '—';
     const staffNo = u.staffNo || `MT-${String(u.id).padStart(4, '0')}`;
-    // ---------- front ----------
+    // ================= FRONT =================
     if (!first) doc.addPage([CW, CH], 'portrait'); first = false;
     doc.setFillColor(255, 255, 255); doc.rect(0, 0, CW, CH, 'F');
-    doc.setFillColor(...NAVY); doc.rect(0, 0, CW, 19, 'F');
-    doc.setFillColor(...GOLD); doc.rect(0, 19, CW, 1.1, 'F');
-    if (crest) doc.addImage(crest, 'PNG', 3, 3, 12, 12);
-    doc.setTextColor(255, 255, 255); doc.setFont('DV', 'bold'); doc.setFontSize(7.6);
-    doc.text(doc.splitTextToSize(biz.name || 'M-Tech', 34).slice(0, 2), 17, 7.6);
-    doc.setTextColor(...GOLD_L); doc.setFontSize(5.6); doc.text('STAFF IDENTITY CARD', 17, 15.4);
-    // photo
-    const ps = 27; const px = (CW - ps) / 2; const py = 23.5;
-    doc.setFillColor(...GOLD); doc.roundedRect(px - 0.9, py - 0.9, ps + 1.8, ps + 1.8, 2.2, 2.2, 'F');
-    if (photo) doc.addImage(photo, 'JPEG', px, py, ps, ps);
-    else {
-      doc.setFillColor(232, 236, 243); doc.rect(px, py, ps, ps, 'F');
-      doc.setTextColor(...NAVY); doc.setFont('DV', 'bold'); doc.setFontSize(20); doc.text(initials(u.name), CW / 2, py + ps / 2 + 3.5, { align: 'center' });
-    }
-    // name, role, branch
+    // gold shape, top right
+    doc.setFillColor(...GOLD);
+    shape(doc, [['M', 33, 0], ['L', CW, 0], ['L', CW, 26], ['C', CW - 3, 22, CW - 9, 19.5, CW - 13, 15.5], ['C', CW - 17, 11.5, 35, 6, 33, 0]]);
+    // lanyard slot
+    doc.setDrawColor(205, 211, 222); doc.setLineWidth(0.3); doc.roundedRect(CW / 2 - 4.5, 2.6, 9, 1.8, 0.9, 0.9, 'S');
+    // logo + wordmark
+    if (crest) doc.addImage(crest, 'PNG', 4, 7, 8.6, 8.6);
+    doc.setTextColor(...NAVY); doc.setFont('DV', 'bold'); doc.setFontSize(10.5); doc.text('M-TECH', 14, 11.6);
+    doc.setTextColor(...MUTED); doc.setFont('DV', 'normal'); doc.setFontSize(4.6); doc.text('MOBILE PARTS HUB', 14.2, 14.6);
+    // soft grey backdrop arch behind the photo
+    doc.setFillColor(...LIGHT);
+    shape(doc, [['M', 9, 56], ['L', 9, 33], ['C', 9, 24.5, 15, 19.5, 23, 19.5], ['L', CW, 19.5], ['L', CW, 56]]);
+    // photo (square), clipped to an arch on the top-left
+    const px = 13; const py = 19.5; const pw = CW - 13;
+    doc.saveGraphicsState();
+    shape(doc, [['M', px, py + pw], ['L', px, py + 9], ['C', px, py + 3.5, px + 4.5, py, px + 10, py], ['L', px + pw, py], ['L', px + pw, py + pw]], null);
+    doc.clip(); doc.discardPath();
+    if (photo) doc.addImage(photo, 'JPEG', px, py, pw, pw);
+    else { doc.setFillColor(214, 221, 232); doc.rect(px, py, pw, pw, 'F'); doc.setTextColor(...NAVY); doc.setFont('DV', 'bold'); doc.setFontSize(26); doc.text(initials(u.name), px + pw / 2, py + pw / 2 + 4.5, { align: 'center' }); }
+    doc.restoreGraphicsState();
+    // white wave panel over the bottom of the photo
+    doc.setFillColor(255, 255, 255);
+    shape(doc, [['M', 0, 52], ['L', 26, 52], ['C', 34, 52, 36, 59, 44, 59], ['L', CW, 59], ['L', CW, CH], ['L', 0, CH]]);
+    // navy wave, bottom right
+    doc.setFillColor(...NAVY);
+    shape(doc, [['M', 21, CH], ['C', 27, CH - 2, 29, CH - 11, 36, CH - 13.5], ['C', 42, CH - 15.5, 48, CH - 15, CW, CH - 19], ['L', CW, CH]]);
+    // name (two lines), gold bar, role, branch
+    const parts = String(u.name || '').trim().split(/\s+/);
+    const l1 = parts.length > 1 ? parts.slice(0, Math.ceil(parts.length / 2)).join(' ') : parts[0];
+    const l2 = parts.length > 1 ? parts.slice(Math.ceil(parts.length / 2)).join(' ') : '';
     doc.setTextColor(...INK); doc.setFont('DV', 'bold');
-    let fs = 10.5; doc.setFontSize(fs);
-    while (doc.getTextWidth(u.name) > CW - 6 && fs > 6.5) { fs -= 0.5; doc.setFontSize(fs); }
-    doc.text(u.name, CW / 2, 58, { align: 'center' });
-    doc.setFillColor(...NAVY); const role = (ROLE[u.role] || u.role).toUpperCase();
-    doc.setFontSize(6); const rw = doc.getTextWidth(role) + 6;
-    doc.roundedRect((CW - rw) / 2, 60.2, rw, 4.6, 2.3, 2.3, 'F');
-    doc.setTextColor(255, 255, 255); doc.text(role, CW / 2, 63.4, { align: 'center' });
-    doc.setTextColor(...MUTED); doc.setFont('DV', 'normal'); doc.setFontSize(6.2);
-    doc.text(doc.splitTextToSize(branch, CW - 6)[0], CW / 2, 68.6, { align: 'center' });
-    // staff no + QR
-    doc.setDrawColor(227, 232, 240); doc.setLineWidth(0.2); doc.line(3, 71, CW - 3, 71);
-    doc.setTextColor(...MUTED); doc.setFontSize(5); doc.text('STAFF No.', 4, 75);
-    doc.setTextColor(...NAVY); doc.setFont('DV', 'bold'); doc.setFontSize(8.4); doc.text(staffNo, 4, 79);
-    doc.setTextColor(...MUTED); doc.setFont('DV', 'normal'); doc.setFontSize(5);
-    if (u.since) doc.text(`Since ${new Date(u.since).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}`, 4, 82.4);
-    drawQR(doc, qrcode, `M-TECH STAFF | ${staffNo} | ${u.name} | ${ROLE[u.role] || u.role} | ${branch}`, CW - 14.5, 72.4, 11);
-    doc.setFillColor(...GOLD); doc.rect(0, CH - 1.4, CW, 1.4, 'F');
-    // ---------- back ----------
+    let fs = 11.5; doc.setFontSize(fs);
+    while (Math.max(doc.getTextWidth(l1), doc.getTextWidth(l2)) > CW - 9 && fs > 7) { fs -= 0.5; doc.setFontSize(fs); }
+    doc.text(l1, 4.5, l2 ? 61.2 : 64);
+    if (l2) doc.text(l2, 4.5, 61.2 + fs * 0.42);
+    const yb = (l2 ? 61.2 + fs * 0.42 : 64) + 3;
+    doc.setFillColor(...GOLD); doc.roundedRect(4.5, yb, 9, 0.9, 0.45, 0.45, 'F');
+    doc.setTextColor(...INK); doc.setFont('DV', 'normal'); doc.setFontSize(5.9); doc.text(ROLE[u.role] || u.role, 4.5, yb + 5);
+    doc.setTextColor(...MUTED); doc.setFontSize(4.8); doc.text(doc.splitTextToSize(branch, 20)[0], 4.5, yb + 8.2);
+    doc.setTextColor(255, 255, 255); doc.setFont('DV', 'bold'); doc.setFontSize(6.2); doc.text(`ID #${staffNo}`, CW - 4, CH - 4.4, { align: 'right' });
+    if (u.since) { doc.setFont('DV', 'normal'); doc.setFontSize(4.2); doc.setTextColor(...GOLD_L); doc.text(`Since ${new Date(u.since).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}`, CW - 4, CH - 8.2, { align: 'right' }); }
+
+    // ================= BACK =================
     doc.addPage([CW, CH], 'portrait');
     doc.setFillColor(...NAVY); doc.rect(0, 0, CW, CH, 'F');
-    doc.setFillColor(...GOLD); doc.rect(0, 0, CW, 1.4, 'F'); doc.rect(0, CH - 1.4, CW, 1.4, 'F');
-    if (crest) doc.addImage(crest, 'PNG', CW / 2 - 8, 8, 16, 16);
-    doc.setTextColor(255, 255, 255); doc.setFont('DV', 'bold'); doc.setFontSize(7.4);
-    doc.text(doc.splitTextToSize(biz.legalName || biz.name || '', CW - 8), CW / 2, 30, { align: 'center' });
-    doc.setFont('DV', 'normal'); doc.setFontSize(5.8); doc.setTextColor(220, 226, 236);
-    const back = [
-      'This card is the property of the company and must be shown on request.',
-      'It is valid only while the holder works for the company.',
-      'If found, please return it to:',
-    ];
-    let y = 41;
-    for (const t of back) { const l = doc.splitTextToSize(t, CW - 10); doc.text(l, CW / 2, y, { align: 'center' }); y += l.length * 2.7 + 1.6; }
+    doc.setDrawColor(40, 62, 96); doc.setLineWidth(0.3); doc.roundedRect(CW / 2 - 4.5, 2.6, 9, 1.8, 0.9, 0.9, 'S');
+    // gold shape, bottom left
+    doc.setFillColor(...GOLD);
+    shape(doc, [['M', 0, CH - 26], ['C', 3, CH - 22, 9, CH - 19.5, 13, CH - 15.5], ['C', 17, CH - 11.5, 19, CH - 6, 21, CH], ['L', 0, CH]]);
+    // big wordmark running up the card
+    doc.setTextColor(255, 255, 255); doc.setFont('DV', 'bold'); doc.setFontSize(22);
+    doc.text('M-TECH', 14.5, 58, { angle: 90 });
+    if (crest) { doc.setFillColor(255, 255, 255); doc.roundedRect(4.9, 60, 11, 11, 1.6, 1.6, 'F'); doc.addImage(crest, 'PNG', 5.4, 60.5, 10, 10); }
+    // QR + return details on the right
+    drawQR(doc, qrcode, `M-TECH STAFF | ${staffNo} | ${u.name} | ${ROLE[u.role] || u.role} | ${branch}`, 29, 10, 19);
+    doc.setFont('DV', 'bold'); doc.setFontSize(5.6); doc.setTextColor(...GOLD_L); doc.text(staffNo, 38.5, 33.5, { align: 'center' });
+    doc.setFont('DV', 'normal'); doc.setFontSize(4.6); doc.setTextColor(214, 222, 235);
+    const legal = doc.splitTextToSize(biz.legalName || biz.name || '', 24);
+    doc.setFont('DV', 'bold'); doc.text(legal, 38.5, 39.5, { align: 'center' });
+    let y = 39.5 + legal.length * 2.3 + 2; doc.setFont('DV', 'normal');
+    for (const t of ['This card is company property.', 'Valid only while the holder works for the company.', 'If found, please return to:']) {
+      const l = doc.splitTextToSize(t, 23); doc.text(l, 38.5, y, { align: 'center' }); y += l.length * 2.2 + 1.2;
+    }
     const loc = S.locations.find((l) => l.id === u.locationId) || S.locations[0] || {};
-    doc.setTextColor(...GOLD_L); doc.setFont('DV', 'bold'); doc.setFontSize(6);
-    const addr = [loc.address || '', loc.phone || biz.phone || ''].filter(Boolean);
-    for (const a of addr) { const l = doc.splitTextToSize(a, CW - 10); doc.text(l, CW / 2, y, { align: 'center' }); y += l.length * 2.8; }
-    doc.setDrawColor(...GOLD_L); doc.setLineWidth(0.25); doc.line(10, 76, CW - 10, 76);
-    doc.setTextColor(220, 226, 236); doc.setFont('DV', 'normal'); doc.setFontSize(5); doc.text('Authorised signature', CW / 2, 79, { align: 'center' });
+    doc.setTextColor(...GOLD_L); doc.setFont('DV', 'bold'); doc.setFontSize(5);
+    for (const a of [loc.address || '', loc.phone || biz.phone || ''].filter(Boolean)) { const l = doc.splitTextToSize(a, 23); doc.text(l, 38.5, y, { align: 'center' }); y += l.length * 2.4; }
+    doc.setDrawColor(...GOLD_L); doc.setLineWidth(0.25); doc.line(29, 77, CW - 4, 77);
+    doc.setTextColor(214, 222, 235); doc.setFont('DV', 'normal'); doc.setFontSize(4.2); doc.text('Authorised signature', 38.5, 79.8, { align: 'center' });
   }
   return doc.output('blob');
 }
