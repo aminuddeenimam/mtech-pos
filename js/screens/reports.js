@@ -322,12 +322,24 @@ export async function render(root) {
     const r = await (isOwner() && scope === 'all' ? getAll('/reports/stock') : get('/reports/stock'));
     const mv = isManager() ? await fetchR(`/reports/stock-movements?${q()}`).catch(() => null) : null;
     const names = { sale: 'Sold', receive: 'Received from suppliers', restock: 'Restocked', count: 'Stock-take corrections', damage: 'Damaged / lost', correction: 'Corrections', transfer_in: 'From other branches', transfer_out: 'To other branches', return: 'Customer returns', void: 'Cancelled sales', opening: 'Opening stock / import' };
-    body.innerHTML = `<div class="grid g3">${r.branches.map((b) => `<div class="card stat"><div class="row"><div class="ico i-navy">${icon('store')}</div><b>${esc(b.location_name)}</b></div>
+    const T = r.totals || {};
+    body.innerHTML = `${r.branches.length > 1 && r.totals ? `<div class="card stock-total" style="margin-bottom:16px"><div class="card-head"><h3>${icon('box')} All branches together</h3>${printBtn('pr-stk')}</div><div class="grid g4 keep2">
+        <div><div class="lbl">Items in stock</div><div class="val num">${int(T.items_in_stock)}</div><div class="sub">of ${int(T.catalog_items)} in the catalogue</div></div>
+        <div><div class="lbl">Total quantity</div><div class="val num">${int(T.units)} pcs</div><div class="sub">${T.branches} branches</div></div>
+        <div><div class="lbl">Value at owner's price</div><div class="val num">${naira(T.retail_value)}</div></div>
+        ${T.cost_value !== undefined ? `<div><div class="lbl">Value at cost</div><div class="val num">${N(T.cost_value) ? naira(T.cost_value) : '—'}</div><div class="sub">${N(T.cost_value) ? '' : 'cost prices not added yet'}</div></div>` : ''}</div></div>` : ''}
+      <div class="grid g3">${r.branches.map((b) => `<div class="card stat"><div class="row"><div class="ico i-navy">${icon('store')}</div><b>${esc(b.location_name)}</b></div>
       <div class="lbl" style="margin-top:6px">Stock at selling price</div><div class="val num">${compact(b.retail_value)}</div>
       <div class="sub">${int(b.units)} units · ${b.products_in_stock} products${b.cost_value !== undefined ? ` · cost ${compact(b.cost_value)}` : ''}</div>
       <div class="row wrap" style="margin-top:6px"><span class="pill warn">${b.low} low</span><span class="pill bad">${b.out_of_stock} out</span>${b.negative ? `<span class="pill bad">${b.negative} negative</span>` : ''}</div></div>`).join('')}</div>
       ${mv ? `<div class="card" style="margin-top:16px"><div class="card-head"><h3>Stock movements in this period</h3></div><table class="t"><thead><tr><th>Reason</th><th class="num">Times</th><th class="num">Units</th><th class="num">Value at cost</th></tr></thead><tbody>
         ${mv.movements.map((x) => `<tr><td>${names[x.reason] || x.reason}</td><td class="num">${x.n}</td><td class="num ${x.qty < 0 ? 'diff-neg' : 'diff-pos'}">${x.qty > 0 ? '+' : ''}${int(x.qty)}</td><td class="num">${naira(x.value)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted small">No movements</td></tr>'}</tbody></table></div>` : ''}`;
+    const prs = $('#pr-stk', body);
+    if (prs) prs.onclick = () => printReport({ title: 'Stock — all branches', sub: new Date().toLocaleString('en-GB'), html: `
+      <div class="sum"><div>Items in stock<b>${int(T.items_in_stock)}</b></div><div>Total quantity<b>${int(T.units)} pcs</b></div><div>Value at owner's price<b>${naira(T.retail_value)}</b></div>${T.cost_value !== undefined ? `<div>Value at cost<b>${naira(T.cost_value)}</b></div>` : ''}</div>
+      <table><thead><tr><th>Branch</th><th class="r">Items</th><th class="r">Pieces</th><th class="r">Value (owner's price)</th>${T.cost_value !== undefined ? '<th class="r">Value at cost</th>' : ''}</tr></thead><tbody>
+      ${r.branches.map((b) => `<tr><td>${esc(b.location_name)}</td><td class="r">${int(b.products_in_stock)}</td><td class="r">${int(b.units)}</td><td class="r">${naira(b.retail_value)}</td>${T.cost_value !== undefined ? `<td class="r">${naira(b.cost_value)}</td>` : ''}</tr>`).join('')}
+      <tr class="gt"><td>TOTAL</td><td class="r">${int(T.items_in_stock)}</td><td class="r">${int(T.units)}</td><td class="r">${naira(T.retail_value)}</td>${T.cost_value !== undefined ? `<td class="r">${naira(T.cost_value)}</td>` : ''}</tr></tbody></table>` });
   }
 
   async function slow() {

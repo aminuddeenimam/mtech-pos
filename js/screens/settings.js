@@ -4,6 +4,8 @@ import { $, $$, esc, toast, modal, confirmBox, emptyState, fmtDateTime, N, initi
 import { S, isOwner, isManager, get, post, put, refresh, failedOps, retryFailed, discardOp, syncNow, branchName, resetDevice } from '../store.js';
 import { api } from '../api.js';
 import { saveTextFile } from '../native.js';
+import { setMyPhoto, fillPhotos, forget } from '../photos.js';
+import { downloadIdCards } from '../idcard.js';
 const ROLE_LABEL = { cashier: 'Cashier — sells', viewer: 'Viewer — price check only', manager: 'Manager — runs a branch', owner: 'Owner — everything' };
 
 export async function render(root) {
@@ -20,7 +22,14 @@ export async function render(root) {
 
   function account() {
     const u = S.user;
-    body.innerHTML = `<div class="row" style="margin-bottom:18px"><div class="avatar gold" style="width:60px;height:60px;font-size:1.3rem">${esc(initials(u.name))}</div><div><h3 style="margin:0">${esc(u.name)}</h3><div class="muted small">@${esc(u.username)} · ${u.role} · ${esc(branchName(u.locationId) || 'All branches')}</div></div></div>
+    body.innerHTML = `<div class="row wrap" style="margin-bottom:18px;gap:16px"><div class="avatar gold photo-av" style="width:84px;height:84px;font-size:1.6rem">${esc(initials(u.name))}${u.hasPhoto ? `<img alt="" data-photo-user="${u.id}" data-photo-at="${esc(u.photoAt || '')}">` : ''}</div>
+        <div class="grow"><h3 style="margin:0">${esc(u.name)}</h3><div class="muted small">@${esc(u.username)} · ${u.role} · ${esc(branchName(u.locationId) || 'All branches')}${u.staffNo ? ` · ${esc(u.staffNo)}` : ''}</div>
+          <div class="row wrap" style="gap:8px;margin-top:10px">
+            <label class="btn sm primary">${icon('camera')}Take photo<input type="file" accept="image/*" capture="user" id="ph-cam" hidden></label>
+            <label class="btn sm">${icon('image')}Choose picture<input type="file" accept="image/*" id="ph-file" hidden></label>
+            ${u.hasPhoto ? `<button class="btn sm ghost" id="ph-del">${icon('trash')}Remove</button>` : ''}
+            <button class="btn sm gold" id="my-id">${icon('id')}My ID card</button>
+          </div><p class="tiny muted" style="margin:6px 0 0">Your picture shows in chat, in the staff list and on your ID card. Only you can change it.</p></div></div>
       <h3>Change password</h3><div class="form-grid" style="max-width:560px">
         <label class="field full"><span>Current password</span><input class="input" type="password" id="cp1" autocomplete="current-password"></label>
         <label class="field"><span>New password</span><input class="input" type="password" id="cp2" autocomplete="new-password"></label>
@@ -30,6 +39,18 @@ export async function render(root) {
       <h3 style="margin-top:22px">${icon('shield').replace('<svg', '<svg style="width:18px;height:18px;vertical-align:-3px"')} Security</h3>
       <p class="small muted" style="margin-top:-6px">Lost a phone, or signed in on someone else's computer? Sign out everywhere — every device will need your password again.</p>
       <button class="btn danger" id="lo-all">${icon('logout')}Sign out on all devices</button>`;
+    fillPhotos(body);
+    const savePhoto = async (file) => {
+      try { await setMyPhoto(file); forget(u.id); S.user.hasPhoto = !!file; S.user.photoAt = new Date().toISOString(); toast(file ? 'Picture saved' : 'Picture removed', 'ok'); account(); window.dispatchEvent(new Event('mtech:me')); }
+      catch (e) { toast(e.message, 'bad'); }
+    };
+    $('#ph-cam', body).onchange = (e) => e.target.files[0] && savePhoto(e.target.files[0]);
+    $('#ph-file', body).onchange = (e) => e.target.files[0] && savePhoto(e.target.files[0]);
+    const pd = $('#ph-del', body); if (pd) pd.onclick = async () => { if (await confirmBox('Remove your picture?', 'Your initials will show instead.', { ok: 'Remove' })) savePhoto(null); };
+    $('#my-id', body).onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try { const me = (await get('/auth/me')).user; await downloadIdCards([me]); } catch (err) { toast(err.message, 'bad'); } finally { b.disabled = false; }
+    };
     $('#lo-all', body).onclick = async () => {
       if (!(await confirmBox('Sign out everywhere', 'Every phone and computer signed in with your account (including this one) will be signed out.', { ok: 'Sign out everywhere', danger: true }))) return;
       try { await api('/auth/logout-all', { method: 'POST' }); } catch { /* signed out anyway */ }
@@ -45,12 +66,33 @@ export async function render(root) {
   async function staff() {
     body.innerHTML = '<div class="skel" style="height:200px"></div>';
     let users; try { users = (await get('/users')).users; } catch (e) { body.innerHTML = emptyState('wifiOff', 'Needs internet', e.message); return; }
-    body.innerHTML = `<div class="card-head"><h3>Staff${isOwner() ? '' : ` at ${esc(branchName(S.user.locationId))}`}</h3><button class="btn primary sm" id="add" style="margin-left:auto">${icon('plus')}${isOwner() ? 'Add staff' : 'Add cashier'}</button></div>
+    body.innerHTML = `<div class="card-head"><h3>Staff${isOwner() ? '' : ` at ${esc(branchName(S.user.locationId))}`}</h3><button class="btn sm" id="idc" style="margin-left:auto">${icon('id')}ID cards</button><button class="btn primary sm" id="add">${icon('plus')}${isOwner() ? 'Add staff' : 'Add cashier'}</button></div>
       <p class="small muted" style="margin-top:-6px"><b>Owner</b>: everything, all branches. <b>Manager</b>: everything at their branch, sees cost and profit, can cancel sales and do returns, stock takes, purchasing. <b>Cashier</b>: sell, take payments, add customers — no cost prices.</p>
       ${isOwner() ? '' : '<p class="small" style="color:var(--info)">As a branch manager you can add and change cashiers for your branch. Managers and owners are added by the owner.</p>'}
-      <div class="list">${users.map((u) => `<div class="li ${isOwner() || (['cashier', 'viewer'].includes(u.role) && u.locationId === S.user.locationId) ? 'click' : ''}" data-id="${u.id}"><div class="avatar ${u.role === 'owner' ? 'gold' : ''}">${esc(initials(u.name))}</div>
+      <div class="list">${users.map((u) => `<div class="li ${isOwner() || (['cashier', 'viewer'].includes(u.role) && u.locationId === S.user.locationId) ? 'click' : ''}" data-id="${u.id}"><div class="avatar photo-av ${u.role === 'owner' ? 'gold' : ''}">${esc(initials(u.name))}${u.hasPhoto ? `<img alt="" data-photo-user="${u.id}" data-photo-at="${esc(u.photoAt || '')}">` : ''}</div>
         <div class="grow"><b>${esc(u.name)}</b> ${u.active ? '' : '<span class="pill grey">switched off</span>'}<div class="tiny muted">@${esc(u.username)} · ${esc(branchName(u.locationId) || 'All branches')}${u.commissionRate ? ` · ${u.commissionRate}% commission` : ''}</div></div>
         <span class="pill ${u.role === 'owner' ? 'gold' : u.role === 'manager' ? 'info' : u.role === 'viewer' ? 'ok' : 'grey'}">${u.role === 'viewer' ? 'viewer · price check' : u.role}</span></div>`).join('')}</div>`;
+    fillPhotos(body);
+    $('#idc', body).onclick = () => {
+      const list = users.filter((x) => x.active);
+      modal({
+        title: 'Staff ID cards',
+        body: `<p class="small muted" style="margin-top:0">Choose who to make ID cards for. Each card has the person's own profile picture, name, role, branch, staff number and a QR code — front and back, bank-card size. Print on card or photo paper and cut out.</p>
+          <label class="check" style="margin-bottom:8px"><input type="checkbox" id="idc-all" checked> <b>Everyone</b></label>
+          <div class="list" id="idc-list" style="max-height:46vh;overflow:auto">${list.map((x) => `<label class="li click" style="gap:10px"><input type="checkbox" value="${x.id}" checked><div class="avatar photo-av sm">${esc(initials(x.name))}${x.hasPhoto ? `<img alt="" data-photo-user="${x.id}" data-photo-at="${esc(x.photoAt || '')}">` : ''}</div><div class="grow"><b class="small">${esc(x.name)}</b><div class="tiny muted">${esc(x.staffNo || '')} · ${esc(x.role)}${x.hasPhoto ? '' : ' · <span style="color:var(--warn)">no picture yet</span>'}</div></div></label>`).join('')}</div>`,
+        foot: '<button class="btn" data-close>Cancel</button><button class="btn gold" id="idc-ok">Make ID cards (PDF)</button>',
+        onOpen: (m, close) => {
+          fillPhotos(m);
+          const boxes = () => [...m.querySelectorAll('#idc-list input')];
+          m.querySelector('#idc-all').onchange = (e) => boxes().forEach((b) => { b.checked = e.target.checked; });
+          m.querySelector('#idc-ok').onclick = async (e) => {
+            const pick = boxes().filter((b) => b.checked).map((b) => list.find((x) => x.id === Number(b.value)));
+            e.currentTarget.disabled = true; e.currentTarget.textContent = 'Making cards…';
+            await downloadIdCards(pick); close();
+          };
+        },
+      });
+    };
     const add = $('#add', body); if (add) add.onclick = () => staffForm(null).then(staff);
     body.querySelector('.list').onclick = (e) => {
       const li = e.target.closest('[data-id]'); if (!li) return;

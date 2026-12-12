@@ -4,6 +4,7 @@
 import { icon } from '../icons.js';
 import { $, esc, toast, fmtDate, fmtTime, emptyState, confirmBox } from '../util.js';
 import { S, get, post, del, isOwner, pollNotes, chatSeen } from '../store.js';
+import { fillPhotos } from '../photos.js';
 
 const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 const dayKey = (d) => new Date(d).toDateString();
@@ -36,7 +37,7 @@ export async function render(root) {
       && new Date(m.created_at) - new Date(prev.created_at) < 5 * 60e3;
     const canDel = !m.deleted_at && (mine || isOwner());
     return `<div class="cmsg ${mine ? 'mine' : ''} ${grouped ? 'grouped' : ''}" data-id="${m.id}">
-      ${mine || grouped ? '' : `<div class="avatar sm ${m.user_role === 'owner' ? 'gold' : ''}">${esc(initials(m.user_name))}</div>`}
+      ${mine || grouped ? '' : `<div class="avatar sm photo-av ${m.user_role === 'owner' ? 'gold' : ''}">${esc(initials(m.user_name))}${m.user_has_photo ? `<img alt="" data-photo-user="${m.user_id}" data-photo-at="${esc(m.user_photo_at || '')}">` : ''}</div>`}
       <div class="bub">
         ${mine || grouped ? '' : `<div class="who">${esc(m.user_name)}${m.location_name ? ` <span>· ${esc(m.location_name)}</span>` : ' <span>· Owner</span>'}</div>`}
         ${m.deleted_at ? '<div class="txt removed">Message removed</div>' : `<div class="txt">${linkify(m.body)}</div>`}
@@ -57,6 +58,7 @@ export async function render(root) {
       html += bubble(m, prev); prev = m;
     }
     list.innerHTML = html;
+    fillPhotos(list);
     if (stick === 'bottom' || (stick !== 'keep' && nearBottom)) list.scrollTop = list.scrollHeight;
     else if (stick === 'keep') list.scrollTop = prevTop + (list.scrollHeight - prevH);
   };

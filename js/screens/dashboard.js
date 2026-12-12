@@ -1,7 +1,7 @@
 // DASHBOARD — today at a glance (CoachPro layout: stat tiles, chart card, lists, hero banner)
 import { icon } from '../icons.js';
 import { $, esc, naira, N, int, compact, animateCounts, dayStart, fmtTime, emptyState, ago, isoDate } from '../util.js';
-import { S, on, isManager, salesList, productList, qtyOf, stockRow, customerList, get, branch } from '../store.js';
+import { S, on, isManager, isOwner, salesList, productList, qtyOf, stockRow, customerList, get, getAll, branch } from '../store.js';
 import { areaChart } from '../chart.js';
 import { openCustomer } from './customers.js';
 import { openAI } from './ai.js';
@@ -9,6 +9,7 @@ import { openAI } from './ai.js';
 export async function render(root) {
   root.innerHTML = `
     <div class="grid g4 keep2 stagger" id="tiles"></div>
+    ${isManager() ? `<div class="card stock-total" id="stock-total" style="margin-top:16px"><div class="card-head"><h3>${icon('box')} ${isOwner() ? 'Total stock — all branches' : 'Total stock — this branch'}</h3><a class="link" href="#/reports">Stock report</a></div><div class="grid g4 keep2" id="st-tiles"><div class="skel" style="height:64px"></div></div></div>` : ''}
     <div class="grid" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);margin-top:16px" id="row2">
       <div class="card"><div class="card-head"><h3>Sales — last 14 days</h3><a class="link" href="#/reports">View reports</a></div><div id="chart"></div></div>
       <div class="col" style="gap:16px">
@@ -83,6 +84,7 @@ export async function render(root) {
     $('#debt', root).innerHTML = debtors.map((c, i) => `<div class="li click" data-k="${c.key}"><span class="rank">${i + 1}</span><div class="grow"><b class="small">${esc(c.name)}</b><div class="tiny muted">${esc(c.phone || '')}</div></div><b class="num small" style="color:var(--bad)">${naira(c.balance)}</b></div>`).join('') || emptyState('check', 'Nobody owes you');
     $('#debt', root).onclick = (e) => { const li = e.target.closest('[data-k]'); if (li) openCustomer(customerList().find((c) => String(c.key) === li.dataset.k)); };
 
+    if (isManager()) stockTotal();
     if (isManager()) {
       try {
         const r = await get(`/reports/summary?from=${encodeURIComponent(dayStart().toISOString())}`);
@@ -91,6 +93,18 @@ export async function render(root) {
         const sub = $('#profit-tile .sub', root); if (sub) sub.innerHTML = N(r.totals.netSales) && !N(r.totals.cost) ? '<span style="color:var(--warn)">Cost prices missing — add them in Stock for real profit</span>' : `${r.totals.marginPct}% margin after cost of goods`;
       } catch { const el = $('#profit-tile .val', root); if (el) { el.textContent = '—'; $('#profit-tile .sub', root).textContent = 'needs internet'; } }
     }
+  }
+  async function stockTotal() {
+    const box = $('#st-tiles', root); if (!box) return;
+    try {
+      const r = await (isOwner() ? getAll('/reports/stock') : get('/reports/stock'));
+      const t = r.totals;
+      box.innerHTML = `
+        <div><div class="lbl">Items in stock</div><div class="val num">${int(t.items_in_stock)}</div><div class="sub">of ${int(t.catalog_items)} in the catalogue</div></div>
+        <div><div class="lbl">Total quantity</div><div class="val num">${int(t.units)} pcs</div><div class="sub">${t.branches} branch${t.branches === 1 ? '' : 'es'}</div></div>
+        <div><div class="lbl">Value at owner's price</div><div class="val num">${naira(t.retail_value)}</div><div class="sub">what it sells for</div></div>
+        <div><div class="lbl">Value at cost</div><div class="val num">${N(t.cost_value) ? naira(t.cost_value) : '—'}</div><div class="sub">${N(t.cost_value) ? 'what it cost to buy' : 'cost prices not added yet'}</div></div>`;
+    } catch { box.innerHTML = '<div class="small muted">Needs internet</div>'; }
   }
   await draw();
   const off = on((w) => { if (w === 'data' || w === 'branch') draw(); });
