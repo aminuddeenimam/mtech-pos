@@ -18,17 +18,18 @@ const SCREENS = {
   faulty: { title: 'Faulty Items', icon: 'shield', load: () => import('./screens/faulty.js') },
   till: { title: 'Till & Expenses', icon: 'wallet', load: () => import('./screens/till.js') },
   reports: { title: 'Reports', icon: 'chart', load: () => import('./screens/reports.js') },
+  zakat: { title: 'Zakat', icon: 'moon', owner: true, load: () => import('./screens/zakat.js') },
   settings: { title: 'Settings', icon: 'settings', load: () => import('./screens/settings.js') },
   lookup: { title: 'Price check', icon: 'search', viewer: true, load: () => import('./screens/lookup.js') },
   chat: { title: 'Chat', icon: 'chat', everyone: true, load: () => import('./screens/chat.js') },
 };
 // Viewers (shop members) only get Price check; everyone else gets every screen their role allows
-const allowed = (k) => !!SCREENS[k] && (SCREENS[k].everyone || (isViewer() ? k === 'lookup' : !SCREENS[k].viewer && !(SCREENS[k].manager && !isManager())));
+const allowed = (k) => !!SCREENS[k] && (SCREENS[k].everyone || (isViewer() ? k === 'lookup' : !SCREENS[k].viewer && !(SCREENS[k].manager && !isManager()) && !(SCREENS[k].owner && !isOwner())));
 const home = () => (isViewer() ? 'lookup' : 'dashboard');
 const NAV = [
   ['dashboard', 'sell', 'sales', 'customers', 'chat'],
   ['products', 'purchasing', 'transfers', 'requests', 'stocktake', 'faulty'],
-  ['till', 'reports', 'settings'],
+  ['till', 'reports', 'zakat', 'settings'],
 ];
 const NAV_LABELS = ['Front desk', 'Stock', 'Money'];
 const BOTTOM = ['dashboard', 'sell', 'sales', 'customers', 'more'];

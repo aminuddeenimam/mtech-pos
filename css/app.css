@@ -619,3 +619,16 @@ select option:checked { background: #c9a23f; color: #0b1f3a; }
 .photo-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
 .photo-av img.on { opacity: 1; }
 .avatar.sm.photo-av { width: 34px; height: 34px; font-size: .75rem; }
+/* zakat */
+.zk-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); margin: 0; }
+.zk-row.field { flex-direction: row; }
+.zk-row > span { flex: 1; font-size: .88rem; }
+.zk-row .input { max-width: 180px; text-align: right; }
+.zk-result .lbl { font-size: .74rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; opacity: .65; }
+.zk-due { font-size: 2.1rem; font-weight: 800; color: var(--gold); margin: 2px 0 4px; }
+.zk-line { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: .88rem; }
+.zk-line.big { border-top: 1px dashed var(--line); font-size: .98rem; padding-top: 8px; }
+.zk-when { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--input); font-size: .86rem; display: flex; gap: 8px; align-items: center; }
+.zk-when.now { background: rgba(201, 162, 63, .18); }
+.zk-when svg { width: 18px; height: 18px; flex: none; }
+table.t tr.tot td { font-weight: 800; border-top: 2px solid var(--navy, #0b1f3a); background: var(--input); }

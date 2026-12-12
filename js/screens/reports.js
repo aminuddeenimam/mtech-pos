@@ -320,6 +320,7 @@ export async function render(root) {
 
   async function stock() {
     const r = await (isOwner() && scope === 'all' ? getAll('/reports/stock') : get('/reports/stock'));
+    const bt = await (isOwner() && scope === 'all' ? getAll('/reports/stock-by-type') : get('/reports/stock-by-type')).catch(() => null);
     const mv = isManager() ? await fetchR(`/reports/stock-movements?${q()}`).catch(() => null) : null;
     const names = { sale: 'Sold', receive: 'Received from suppliers', restock: 'Restocked', count: 'Stock-take corrections', damage: 'Damaged / lost', correction: 'Corrections', transfer_in: 'From other branches', transfer_out: 'To other branches', return: 'Customer returns', void: 'Cancelled sales', opening: 'Opening stock / import' };
     const T = r.totals || {};
@@ -334,6 +335,16 @@ export async function render(root) {
       <div class="row wrap" style="margin-top:6px"><span class="pill warn">${b.low} low</span><span class="pill bad">${b.out_of_stock} out</span>${b.negative ? `<span class="pill bad">${b.negative} negative</span>` : ''}</div></div>`).join('')}</div>
       ${mv ? `<div class="card" style="margin-top:16px"><div class="card-head"><h3>Stock movements in this period</h3></div><table class="t"><thead><tr><th>Reason</th><th class="num">Times</th><th class="num">Units</th><th class="num">Value at cost</th></tr></thead><tbody>
         ${mv.movements.map((x) => `<tr><td>${names[x.reason] || x.reason}</td><td class="num">${x.n}</td><td class="num ${x.qty < 0 ? 'diff-neg' : 'diff-pos'}">${x.qty > 0 ? '+' : ''}${int(x.qty)}</td><td class="num">${naira(x.value)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted small">No movements</td></tr>'}</tbody></table></div>` : ''}`;
+    if (bt && bt.types.length) {
+      const multi = bt.branches.length > 1; const showCost = bt.types.some((x) => x.cost_value !== undefined);
+      const sumU = bt.types.reduce((a, x) => a + x.units, 0); const sumV = bt.types.reduce((a, x) => a + N(x.retail_value), 0);
+      const table = (forPrint) => `<table class="${forPrint ? '' : 't responsive'}"><thead><tr><th>Type</th><th class="r">Items</th>${multi ? bt.branches.map((b) => `<th class="r">${esc(b.name.replace(/^M-Tech\s+/i, ''))}</th>`).join('') : ''}<th class="r">Total pcs</th><th class="r">Value (owner's price)</th>${showCost ? '<th class="r">Value at cost</th>' : ''}</tr></thead><tbody>
+        ${bt.types.map((x) => `<tr><td><b>${esc(x.type)}</b></td><td class="r">${int(x.items)}</td>${multi ? bt.branches.map((b) => `<td class="r">${x.byBranch[b.id] ? int(x.byBranch[b.id].units) : '—'}</td>`).join('') : ''}<td class="r"><b>${int(x.units)}</b></td><td class="r">${naira(x.retail_value)}</td>${showCost ? `<td class="r">${N(x.cost_value) ? naira(x.cost_value) : '—'}</td>` : ''}</tr>`).join('')}
+        <tr class="${forPrint ? 'gt' : 'tot'}"><td>TOTAL</td><td class="r">${int(bt.types.reduce((a, x) => a + x.items, 0))}</td>${multi ? bt.branches.map((b) => `<td class="r">${int(bt.types.reduce((a, x) => a + (x.byBranch[b.id] ? x.byBranch[b.id].units : 0), 0))}</td>`).join('') : ''}<td class="r">${int(sumU)}</td><td class="r">${naira(sumV)}</td>${showCost ? `<td class="r">${naira(bt.types.reduce((a, x) => a + N(x.cost_value), 0))}</td>` : ''}</tr></tbody></table>`;
+      body.insertAdjacentHTML('beforeend', `<div class="card" style="margin-top:16px"><div class="card-head"><h3>${icon('box')} Stock by type${multi ? ' — all branches' : ''}</h3>${printBtn('pr-type')}</div>
+        <p class="small muted" style="margin-top:-6px">Pieces of each type (OCA glass, TP, iPhone screens, Samsung screens…)${multi ? ' in every branch, and the total' : ''}.</p><div class="table-wrap">${table(false)}</div></div>`);
+      $('#pr-type', body).onclick = () => printReport({ title: 'Stock by type', sub: `${multi ? 'All branches' : esc(bt.branches[0]?.name || '')} · ${new Date().toLocaleString('en-GB')}`, html: table(true) });
+    }
     const prs = $('#pr-stk', body);
     if (prs) prs.onclick = () => printReport({ title: 'Stock — all branches', sub: new Date().toLocaleString('en-GB'), html: `
       <div class="sum"><div>Items in stock<b>${int(T.items_in_stock)}</b></div><div>Total quantity<b>${int(T.units)} pcs</b></div><div>Value at owner's price<b>${naira(T.retail_value)}</b></div>${T.cost_value !== undefined ? `<div>Value at cost<b>${naira(T.cost_value)}</b></div>` : ''}</div>
