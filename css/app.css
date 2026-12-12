@@ -632,3 +632,5 @@ select option:checked { background: #c9a23f; color: #0b1f3a; }
 .zk-when.now { background: rgba(201, 162, 63, .18); }
 .zk-when svg { width: 18px; height: 18px; flex: none; }
 table.t tr.tot td { font-weight: 800; border-top: 2px solid var(--navy, #0b1f3a); background: var(--input); }
+.zk-line-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 130px 34px; gap: 8px; margin-top: 6px; align-items: center; }
+@media (max-width: 640px) { .zk-line-row { grid-template-columns: minmax(0, 1fr) 110px; } .zk-line-row .num { grid-column: 1; } }
