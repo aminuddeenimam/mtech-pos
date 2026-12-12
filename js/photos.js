@@ -22,7 +22,9 @@ export function squareImage(file, size = 360) {
       const c = document.createElement('canvas'); c.width = size; c.height = size;
       const g = c.getContext('2d');
       g.fillStyle = '#fff'; g.fillRect(0, 0, size, size);
-      g.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+      // tall photos: keep the head and shoulders (take the square from near the top, not the middle)
+      const top = img.height > img.width ? Math.round((img.height - s) * 0.12) : (img.height - s) / 2;
+      g.drawImage(img, (img.width - s) / 2, top, s, s, 0, 0, size, size);
       URL.revokeObjectURL(url);
       resolve(c.toDataURL('image/jpeg', 0.84));
     };
