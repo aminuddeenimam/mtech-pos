@@ -1,7 +1,7 @@
 // STOCK — products, prices, stock per branch, adjustments, history, import/export
 import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, int, toast, modal, confirmBox, debounce, emptyState, fmtDateTime, downloadCSV, parseCSV, colorFor, initials, animateCounts, compact } from '../util.js';
-import { S, on, productList, qtyOf, stockRow, isManager, isOwner, isBranchManager, sellPriceOf, post, put, del, get, refresh, branchName } from '../store.js';
+import { S, on, productList, qtyOf, stockRow, isManager, isOwner, isBranchManager, sellPriceOf, post, put, del, get, refresh, branchName, sendOrQueue } from '../store.js';
 const seesSell = () => !isOwner(); // a branch's selling prices are private to that branch
 import { scanWithCamera } from './sell.js';
 import { printStockList } from '../print.js';
@@ -233,9 +233,12 @@ export function adjustDialog(p, mode) {
         if (!qty && reason !== 'count') return toast('Enter a quantity', 'bad');
         const c = m.querySelector('#a-c');
         try {
-          await post('/stock/adjust', { clientId: 'adj' + Date.now(), productId: p.id, mode: reason === 'count' ? 'set' : 'add', qty: reason === 'count' ? qty : reason === 'damage' ? -Math.abs(qty) : qty,
-            reason: reason === 'count' ? 'correction' : reason, unitCost: c ? N(c.value) : undefined, note: m.querySelector('#a-n').value });
-          await refresh(); toast('Stock updated', 'ok'); close();
+          const change = reason === 'count' ? qty - qtyOf(p.id) : reason === 'damage' ? -Math.abs(qty) : qty;
+          const r = await sendOrQueue('POST', '/stock/adjust', { productId: p.id, mode: reason === 'count' ? 'set' : 'add', qty: reason === 'count' ? qty : reason === 'damage' ? -Math.abs(qty) : qty,
+            reason: reason === 'count' ? 'correction' : reason, unitCost: c ? N(c.value) : undefined, note: m.querySelector('#a-n').value },
+            { label: `Stock: ${p.name}`, local: { stock: [{ productId: p.id, locationId: S.branchId, change }] } });
+          if (!r.queued) await refresh();
+          toast(r.queued ? 'Stock change saved on this device — sent when the internet is back' : 'Stock updated', 'ok'); close();
         } catch (e) { toast(e.message, 'bad'); }
       };
     },

@@ -2,7 +2,7 @@
 // or says it cannot. Red dot = requests waiting for this branch to answer.
 import { icon } from '../icons.js';
 import { $, esc, naira, N, toast, modal, fmtDateTime, emptyState } from '../util.js';
-import { S, on, get, post, refresh, productList, qtyOf, branchName, isOwner, pollNotes, resetDevice } from '../store.js';
+import { S, on, get, post, refresh, productList, qtyOf, branchName, isOwner, pollNotes, resetDevice, sendOrQueue, getCached } from '../store.js';
 
 const STATUS = { open: ['Waiting', 'warn'], sent: ['Sent — on the way', 'info'], received: ['Received', 'ok'], declined: ['Declined', 'bad'], cancelled: ['Cancelled', 'grey'] };
 const others = () => S.locations.filter((l) => l.active !== false && l.id !== S.branchId);
@@ -33,7 +33,7 @@ export async function render(root) {
     root.querySelectorAll('.avatar svg').forEach((s) => { s.style.width = '18px'; s.style.height = '18px'; });
   };
   const load = async () => {
-    try { data = (await get('/requests')).requests; draw(); } catch (e) { $('#list', root).innerHTML = emptyState('wifiOff', 'Requests need internet', e.message); }
+    try { data = (await getCached('/requests')).requests; draw(); } catch (e) { $('#list', root).innerHTML = emptyState('wifiOff', 'Requests need internet', e.message); }
   };
   $('#box', root).onclick = (e) => { const b = e.target.closest('button'); if (!b) return; box = b.dataset.b; root.querySelectorAll('#box button').forEach((x) => x.classList.toggle('on', x === b)); draw(); };
   $('#list', root).onclick = (e) => { const li = e.target.closest('[data-id]'); if (li) openRequest(Number(li.dataset.id), load); };
@@ -97,7 +97,8 @@ export function newRequest({ after, items = [], toLocationId } = {}) {
         if (!lines.length) return toast('Add the items you need', 'bad');
         const btn = g('#q-ok'); btn.disabled = true;
         try {
-          const r = await post('/requests', { clientId: 'rq' + Date.now(), toLocationId: to, note: g('#q-note').value, lines: lines.map((l) => ({ productId: l.p.id, qty: l.qty })) });
+          const r = await sendOrQueue('POST', '/requests', { toLocationId: to, note: g('#q-note').value, lines: lines.map((l) => ({ productId: l.p.id, qty: l.qty })) }, { label: 'Item request' });
+          if (r.queued) { toast('Request saved on this device — sent when the internet is back', 'ok'); close(); return; }
           toast(`Request ${r.request.request_no} sent to ${branchName(to)}`, 'ok'); close(); if (after) after();
         } catch (e) { toast(e.message, 'bad'); btn.disabled = false; if (e.code === 'STALE_ITEM') { await resetDevice(); close(); } }
       };
@@ -109,7 +110,7 @@ export function newRequest({ after, items = [], toLocationId } = {}) {
 // ---- One request: answer it (send / decline), cancel it, or follow its transfer ----
 async function openRequest(id, after) {
   let q;
-  try { q = (await get(`/requests/${id}`)).request; } catch (e) { return toast(e.message, 'bad'); }
+  try { q = (await getCached(`/requests/${id}`)).request; } catch (e) { return toast(e.message, 'bad'); }
   const forUs = q.to_location_id === S.branchId || (isOwner() && q.to_location_id === S.branchId);
   const ours = q.from_location_id === S.branchId;
   const canAnswer = forUs && q.status === 'open';

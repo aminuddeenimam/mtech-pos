@@ -221,3 +221,11 @@ export function compressImage(file, maxDim = 1100, quality = 0.62) {
     img.src = url;
   });
 }
+
+// "Offline — showing what was last loaded at 10:42" note for screens using getCached()
+export function offlineNote(r) {
+  if (!r || !r._cachedAt) return '';
+  const t = new Date(r._cachedAt);
+  const when = t.toDateString() === new Date().toDateString() ? t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : t.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return `<div class="offline-note">No internet — showing what was last loaded at ${when}. Changes you make are saved and sent when the internet is back.</div>`;
+}

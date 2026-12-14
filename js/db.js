@@ -43,5 +43,5 @@ export const idb = {
   del: (store, key) => run(store, 'readwrite', (st) => { st.delete(key); }),
   clear: (store) => run(store, 'readwrite', (st) => { st.clear(); }),
   add: (store, value) => run(store, 'readwrite', (st) => req2p(st.add(value))),
-  async wipe() { for (const s of STORES) await this.clear(s); },
+  async wipe() { for (const s of STORES) if (s !== 'outbox') await this.clear(s); }, // unsent work is never wiped
 };

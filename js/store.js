@@ -4,6 +4,7 @@
 import { api, getToken, setToken, withLoc } from './api.js';
 import { idb } from './db.js';
 import { uid, N } from './util.js';
+import * as vault from './vault.js';
 
 const listeners = new Set();
 export const on = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
@@ -85,24 +86,56 @@ export async function boot() {
   return !!S.user;
 }
 
+const RANK = { viewer: 0, cashier: 1, manager: 2, owner: 3 };
+// After an offline sign-in, the password is held in memory only (never saved) until the internet returns,
+// then used once to get a fresh sign-in from the server so saved work is sent without asking again.
+let offlinePw = null;
+async function renewOnline() {
+  if (!S.offlineSession || !offlinePw || !S.user) return;
+  const r = await api('/auth/login', { method: 'POST', body: { username: S.user.username, password: offlinePw }, timeout: 30000 });
+  setToken(r.token); S.offlineSession = false;
+  await vault.remember(S.user.username, offlinePw, r.user, r.token);
+  for (const op of S.outbox) if (op.userId === r.user.id) { op.auth = r.token; op.waitingFor = null; idb.put('outbox', op); }
+  offlinePw = null; S.user = { ...S.user, ...r.user }; await idb.put('kv', S.user, 'user');
+}
+export { remember as rememberOffline } from './vault.js';
 export async function login(username, password) {
-  const data = await api('/auth/login', { method: 'POST', body: { username, password } });
+  let data;
+  try {
+    // someone who can sign in offline here doesn't wait long for a slow or unreachable server
+    data = await api('/auth/login', { method: 'POST', body: { username, password }, timeout: vault.canUnlock(username) ? 20000 : 45000 });
+  } catch (e) {
+    if (!e.offline) throw e;
+    // no internet: open with the device's check of the password (only someone who signed in here before)
+    const { user, token } = await vault.unlock(username, password);
+    const prev = await idb.get('kv', 'user');
+    if (prev && prev.id !== user.id) {
+      // the data on this device belongs to someone else: allowed offline only if it shows this person nothing extra
+      const sameBranch = prev.locationId === user.locationId || user.role === 'owner';
+      if (!sameBranch || (RANK[prev.role] ?? 0) > (RANK[user.role] ?? 0)) throw new Error(`No internet. This device holds ${prev.name}'s data — connect to the internet to sign in as ${user.name}.`);
+    }
+    setToken(token); S.offlineSession = true; offlinePw = password;
+    return afterLogin(user, { offline: true });
+  }
   setToken(data.token);
-  S.user = data.user;
+  S.user = data.user; S.offlineSession = false;
   // someone whose password was set by another person must choose their own before anything else (server enforces it)
   if (data.mustChangePassword) { S.mustChange = true; return { ...data.user, mustChange: true }; }
+  await vault.remember(username, password, data.user, data.token); // so this person can sign in here with no internet
+  for (const op of S.outbox) if (op.userId === data.user.id) { op.auth = data.token; op.waitingFor = null; idb.put('outbox', op); }
   return afterLogin(data.user);
 }
-export async function afterLogin(user) {
+export async function afterLogin(user, { offline = false } = {}) {
   S.mustChange = false;
   const data = { user };
   const prev = await idb.get('kv', 'user');
-  if (prev && prev.id !== data.user.id) { await idb.wipe(); resetMemory(); }
+  if (prev && prev.id !== data.user.id && !offline) { await idb.wipe(); resetMemory(); } // unsent work stays (see wipe)
   S.user = data.user;
   await idb.put('kv', data.user, 'user');
   if (data.user.role !== 'owner') S.branchId = data.user.locationId;
   else if (!S.branchId) S.branchId = null;
-  await pull(true);
+  if (!offline) await pull(true);
+  else { S.online = false; syncNow(); } // works from the device's copy; sends saved work when the internet returns
   if (!S.branchId) S.branchId = (S.locations[0] || {}).id || null;
   localStorage.setItem('mtech_branch', S.branchId || '');
   checkAI();
@@ -111,13 +144,13 @@ export async function afterLogin(user) {
 
 function resetMemory() {
   for (const k of ['products', 'stock', 'customers', 'suppliers', 'sales']) S[k].clear();
-  S.outbox = []; S.lastSync = null;
+  S.lastSync = null; // S.outbox is kept: unsent work belongs to whoever made it
 }
 
 export async function logout(force = false) {
-  if (!force && S.outbox.length) throw new Error(`${S.outbox.length} item(s) are still waiting to be sent. Connect to the internet first.`);
+  // unsent work is never lost: it stays on this device and is sent (in its maker's name) at the next sign-in with internet
   try { await api('/auth/logout', { method: 'POST', timeout: 8000 }); } catch { /* offline: the sign-in still expires on its own */ }
-  setToken(null);
+  setToken(null); offlinePw = null; S.offlineSession = false;
   S.user = null; S.mustChange = false;
   await idb.del('kv', 'user');
   emit('auth');
@@ -209,6 +242,7 @@ export async function resetDevice() {
 // ---------- Push (device → server) ----------
 async function enqueue(op) {
   op.createdAt = new Date().toISOString();
+  op.userId = S.user.id; op.userName = S.user.name; op.auth = getToken();
   op.seq = await idb.add('outbox', op);
   S.outbox.push(op);
   applyLocal(op);
@@ -248,6 +282,12 @@ function applyLocal(op, replay = false) {
       const c = { key, client_id: b.clientId, pending: true, name: b.name, phone: b.phone || '', email: b.email || '', address: b.address || '', business_name: b.businessName || '', type: b.type || 'retail', credit_limit: b.creditLimit || 0, discount_pct: b.discountPct || 0, balance: 0, loyalty_points: 0, notes: b.notes || '' };
       S.customers.set(key, c); idb.put('customers', c);
     }
+  } else if (op.kind === 'call' && !replay && op.local && op.local.stock) {
+    for (const m of op.local.stock) {
+      const k = `${m.productId}:${m.locationId}`;
+      const row = S.stock.get(k) || { key: k, product_id: m.productId, location_id: m.locationId, qty: 0, reorder_point: 3 };
+      row.qty = N(row.qty) + N(m.change); S.stock.set(k, row); idb.put('stock', row);
+    }
   } else if (op.kind === 'debt' && !replay) {
     const c = findCustomer(op.ref.customerKey);
     if (c) { c.balance = N(c.balance) - N(op.body.amount); idb.put('customers', c); }
@@ -261,6 +301,9 @@ export function syncNow() {
   syncing = (async () => {
     S.syncing = true; emit('sync');
     try {
+      if (S.offlineSession) {
+        try { await renewOnline(); } catch (e) { if (e.offline) throw e; if (e.status === 401) { offlinePw = null; window.dispatchEvent(new Event('mtech:logout')); return; } }
+      }
       await pushAll();
       await pull(false);
       S.online = true;
@@ -274,14 +317,13 @@ export function syncNow() {
 }
 
 async function pushAll() {
+  const waiting = new Set(); // someone else's work whose sign-in has expired: waits for them to sign in again
   while (S.outbox.length) {
-    const op = S.outbox[0];
-    if (op.failed) { // keep failed ones for review, move on
-      const next = S.outbox.findIndex((o) => !o.failed);
-      if (next < 0) return;
-      const [x] = S.outbox.splice(next, 1); S.outbox.unshift(x);
-      continue;
-    }
+    const op = S.outbox.find((o) => !o.failed && !waiting.has(o));
+    if (!op) return;
+    if (S.outbox[0] !== op) { S.outbox.splice(S.outbox.indexOf(op), 1); S.outbox.unshift(op); }
+    const mine = !op.userId || op.userId === S.user.id;
+    if (!mine && !op.auth) { waiting.add(op); continue; }
     let path = op.path;
     if (op.ref && op.ref.customerClientId) {
       const c = [...S.customers.values()].find((x) => x.client_id === op.ref.customerClientId && x.id);
@@ -296,8 +338,9 @@ async function pushAll() {
       path = path.replace('{customerId}', cust.id);
     }
     try {
-      await api(path, { method: op.method, body: op.body });
+      await api(path, { method: op.method, body: op.body, token: mine ? undefined : op.auth });
     } catch (e) {
+      if (!mine && e.status === 401) { op.waitingFor = op.userName; waiting.add(op); continue; }
       if (e.offline || e.status >= 500 || e.status === 401) throw e;
       await markFailed(op, e.message);
       continue;
@@ -321,6 +364,19 @@ export async function discardOp(op) {
   S.outbox = S.outbox.filter((o) => o !== op);
   if (op.kind === 'sale') { S.sales.delete('c:' + op.body.clientId); await idb.del('sales', 'c:' + op.body.clientId); }
   emit('data');
+}
+
+// ---------- Send now, or save and send later ----------
+// Any change that carries a clientId can be saved on the device when there is no internet and sent later
+// (the server does each clientId once, so sending again is safe). opts.local: changes to show on this device now,
+// e.g. { stock: [{ productId, locationId, change }] }. Returns the server's answer, or { queued: true }.
+export async function sendOrQueue(method, path, body = {}, { label = '', local = null } = {}) {
+  if (!body.clientId) body.clientId = uid('q');
+  if (S.online !== false && !S.offlineSession) {
+    try { return await api(path, { method, body }); } catch (e) { if (!e.offline) throw e; S.online = false; emit('online'); }
+  }
+  await enqueue({ kind: 'call', method, path, body, label: label || `${method} ${path}`, local });
+  return { queued: true };
 }
 
 // ---------- Actions that work offline ----------
@@ -378,6 +434,17 @@ export const get = (path) => api(withLoc(path, isOwner() ? S.branchId : null));
 export const post = (path, body = {}) => api(withLoc(path, isOwner() ? S.branchId : null), { method: 'POST', body: { locationId: S.branchId, ...body } });
 export const put = (path, body = {}) => api(withLoc(path, isOwner() ? S.branchId : null), { method: 'PUT', body: { locationId: S.branchId, ...body } });
 export const del = (path) => api(withLoc(path, isOwner() ? S.branchId : null), { method: 'DELETE' });
+// Read from the server, keeping a copy on this device; with no internet, give back the last copy
+// (marked with _cachedAt) so the screen still shows something useful and its buttons still work.
+export async function getCached(path) {
+  const key = 'cache:' + withLoc(path, isOwner() ? S.branchId : null);
+  try { const r = await get(path); idb.put('kv', { at: Date.now(), r }, key); return r; } catch (e) {
+    if (!e.offline) throw e;
+    const c = await idb.get('kv', key);
+    if (!c) throw e;
+    return { ...c.r, _cachedAt: c.at };
+  }
+}
 // Owner viewing "all branches" in reports
 export const getAll = (path) => api(path);
 

@@ -303,11 +303,12 @@ export async function render(root) {
 
   function sync() {
     const failed = failedOps(); const waiting = S.outbox.filter((o) => !o.failed);
-    const label = (o) => o.kind === 'sale' ? `Sale ${o.body.receiptNo} — ${naira(o.local?.total)}` : o.kind === 'customer' ? `New customer ${o.body.name}` : o.kind === 'debt' ? `Payment ${naira(o.body.amount)}` : `Expense ${naira(o.body.amount)}`;
+    const label = (o) => o.kind === 'sale' ? `Sale ${o.body.receiptNo} — ${naira(o.local?.total)}` : o.kind === 'customer' ? `New customer ${o.body.name}` : o.kind === 'debt' ? `Payment ${naira(o.body.amount)}` : o.kind === 'call' ? (o.label || 'Change') : `Expense ${naira(o.body.amount)}`;
+    const by = (o) => (o.userName && o.userId !== S.user.id ? ` · by ${o.userName}` : '') + (o.waitingFor ? ` — waiting for ${o.waitingFor} to sign in with internet` : '');
     body.innerHTML = `<div class="row" style="margin-bottom:14px"><span class="status-dot ${S.online ? '' : 'off'}"></span><b>${S.online ? 'Online' : 'Offline'}</b><span class="muted small">· last synced ${S.lastSync ? ago(S.lastSync) : 'never'}</span>
         <button class="btn sm" id="sy" style="margin-left:auto">${icon('refresh')}Sync now</button></div>
-      <p class="small muted">Sales, new customers, debt payments and expenses made without internet are kept safely on this device and sent automatically when the connection is back.</p>
-      <h3>Waiting to send (${waiting.length})</h3>${waiting.length ? `<div class="list">${waiting.map((o) => `<div class="li"><div class="grow"><b class="small">${esc(label(o))}</b><div class="tiny muted">${fmtDateTime(o.createdAt)}</div></div><span class="pill warn">waiting</span></div>`).join('')}</div>` : '<p class="small muted">Nothing — everything is saved to the cloud.</p>'}
+      <p class="small muted">With no internet you can still sign in (if you signed in on this device before), sell, take payments, record expenses, returns, stock changes, faulty items, transfers, till opening and closing, and chat. Everything is kept safely on this device and sent automatically, in the name of the person who did it, when the internet is back. Reports, the AI and settings need internet.</p>
+      <h3>Waiting to send (${waiting.length})</h3>${waiting.length ? `<div class="list">${waiting.map((o) => `<div class="li"><div class="grow"><b class="small">${esc(label(o))}</b><div class="tiny muted">${fmtDateTime(o.createdAt)}${esc(by(o))}</div></div><span class="pill warn">waiting</span></div>`).join('')}</div>` : '<p class="small muted">Nothing — everything is saved to the cloud.</p>'}
       ${failed.length ? `<h3 style="color:var(--bad)">Need attention (${failed.length})</h3><div class="list">${failed.map((o, i) => `<div class="li"><div class="grow"><b class="small">${esc(label(o))}</b><div class="tiny" style="color:var(--bad)">${esc(o.error)}</div></div>
         <button class="btn sm" data-retry="${i}">Retry</button><button class="btn sm danger" data-drop="${i}">Discard</button></div>`).join('')}</div>` : ''}`;
     $('#sy', body).onclick = async () => { await syncNow(); sync(); };

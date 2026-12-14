@@ -3,7 +3,7 @@
 // Messages are plain text: always shown escaped, so nothing typed can run as code.
 import { icon } from '../icons.js';
 import { $, esc, toast, fmtDate, fmtTime, emptyState, confirmBox } from '../util.js';
-import { S, get, post, del, isOwner, pollNotes, chatSeen } from '../store.js';
+import { S, get, post, del, isOwner, pollNotes, chatSeen, sendOrQueue, getCached } from '../store.js';
 import { fillPhotos } from '../photos.js';
 
 const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
@@ -35,13 +35,13 @@ export async function render(root) {
     const mine = m.user_id === S.user.id;
     const grouped = prev && prev.user_id === m.user_id && dayKey(prev.created_at) === dayKey(m.created_at)
       && new Date(m.created_at) - new Date(prev.created_at) < 5 * 60e3;
-    const canDel = !m.deleted_at && (mine || isOwner());
+    const canDel = !m.pending && !m.deleted_at && (mine || isOwner());
     return `<div class="cmsg ${mine ? 'mine' : ''} ${grouped ? 'grouped' : ''}" data-id="${m.id}">
       ${mine || grouped ? '' : `<div class="avatar sm photo-av ${m.user_role === 'owner' ? 'gold' : ''}">${esc(initials(m.user_name))}${m.user_has_photo ? `<img alt="" data-photo-user="${m.user_id}" data-photo-at="${esc(m.user_photo_at || '')}">` : ''}</div>`}
       <div class="bub">
         ${mine || grouped ? '' : `<div class="who">${esc(m.user_name)}${m.location_name ? ` <span>· ${esc(m.location_name)}</span>` : ' <span>· Owner</span>'}</div>`}
         ${m.deleted_at ? '<div class="txt removed">Message removed</div>' : `<div class="txt">${linkify(m.body)}</div>`}
-        <div class="meta">${fmtTime(m.created_at)}${m.pending ? ' · sending…' : ''}${canDel ? ` <button class="link-btn" data-del="${m.id}" aria-label="Remove">Remove</button>` : ''}</div>
+        <div class="meta">${fmtTime(m.created_at)}${m.pending ? (m.offline ? ' · waiting for internet' : ' · sending…') : ''}${canDel ? ` <button class="link-btn" data-del="${m.id}" aria-label="Remove">Remove</button>` : ''}</div>
       </div></div>`;
   };
 
@@ -70,11 +70,11 @@ export async function render(root) {
     pollNotes();
   };
 
-  const take = (rows) => { for (const m of rows) { msgs.set(m.id, m); if (m.id > newest) newest = m.id; if (!oldest || m.id < oldest) oldest = m.id; } };
+  const take = (rows) => { for (const m of rows) { if (m.client_id && msgs.has(m.client_id)) msgs.delete(m.client_id); msgs.set(m.id, m); if (m.id > newest) newest = m.id; if (!oldest || m.id < oldest) oldest = m.id; } };
 
   const load = async () => {
     try {
-      const d = await get('/chat');
+      const d = await getCached('/chat');
       take(d.messages); serverNow = d.now; more = d.messages.length >= 60;
       draw('bottom'); markRead();
     } catch (e) { list.innerHTML = emptyState('wifiOff', 'Needs internet', e.message); }
@@ -120,13 +120,14 @@ export async function render(root) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const body = ta.value.trim(); if (!body || sending) return;
-    if (!S.online) return toast('You are offline — the chat needs internet', 'bad');
     sending = true;
     const clientId = 'ch' + Date.now() + Math.random().toString(36).slice(2, 7);
     const temp = { id: clientId, pending: true, user_id: S.user.id, user_name: S.user.name, body, created_at: new Date().toISOString() };
     msgs.set(clientId, temp); ta.value = ''; grow(); draw('bottom');
     try {
-      const { message } = await post('/chat', { clientId, body });
+      const r = await sendOrQueue('POST', '/chat', { clientId, body }, { label: 'Chat message' });
+      if (r.queued) { temp.offline = true; draw('bottom'); toast('No internet — the message is sent when it is back', 'ok'); return; }
+      const { message } = r;
       msgs.delete(clientId); take([message]); draw('bottom'); chatSeen(message.id);
     } catch (err) {
       msgs.delete(clientId); draw('keep');

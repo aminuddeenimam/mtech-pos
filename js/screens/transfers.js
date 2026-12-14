@@ -1,8 +1,8 @@
 // TRANSFERS — any branch sends stock to another; the receiving branch confirms.
 // Type to search → pick from the drop-down → price (owner's price or selling price) × qty = line total → grand total
 import { icon } from '../icons.js';
-import { $, esc, N, int, naira, toast, modal, emptyState, fmtDateTime, debounce } from '../util.js';
-import { S, on, productList, qtyOf, get, post, refresh, resetDevice, branchName, isOwner } from '../store.js';
+import { $, esc, N, int, naira, toast, modal, emptyState, fmtDateTime, debounce, offlineNote } from '../util.js';
+import { S, on, productList, qtyOf, get, post, refresh, resetDevice, branchName, isOwner, sendOrQueue, getCached } from '../store.js';
 import { printReport } from '../print.js';
 
 export async function render(root) {
@@ -19,7 +19,7 @@ export async function render(root) {
       : emptyState('swap', 'No transfers here', 'Send stock to another branch. The other branch confirms when it arrives.');
   };
   const load = async () => {
-    try { data = (await get('/transfers')).transfers; draw(); } catch (e) { $('#list', root).innerHTML = emptyState('wifiOff', 'Transfers need internet', e.message); }
+    try { const r = await getCached('/transfers'); data = r.transfers; draw(); if (r._cachedAt) $('#list', root).insertAdjacentHTML('afterbegin', offlineNote(r)); } catch (e) { $('#list', root).innerHTML = emptyState('wifiOff', 'Transfers need internet', e.message); }
   };
   $('#f', root).onclick = (e) => { const b = e.target.closest('button'); if (!b) return; filter = b.dataset.f; root.querySelectorAll('#f button').forEach((x) => x.classList.toggle('on', x === b)); draw(); };
   $('#list', root).onclick = (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) openTransfer(Number(tr.dataset.id), load); };
@@ -107,8 +107,11 @@ function newTransfer(after) {
         if (over && !confirm(`Only ${qtyOf(over.p.id)} ${over.p.name} here. Send anyway?`)) return;
         const btn = m.querySelector('#t-ok'); btn.disabled = true;
         try {
-          const { transfer } = await post('/transfers', { clientId: 'tr' + Date.now(), toLocationId: Number(m.querySelector('#t-to').value), note: m.querySelector('#t-n').value, priceMode: mode,
-            lines: lines.map((l) => ({ productId: l.p.id, qty: N(l.qty), unitPrice: N(l.price) })) });
+          const r = await sendOrQueue('POST', '/transfers', { toLocationId: Number(m.querySelector('#t-to').value), note: m.querySelector('#t-n').value, priceMode: mode,
+            lines: lines.map((l) => ({ productId: l.p.id, qty: N(l.qty), unitPrice: N(l.price) })) },
+            { label: `Transfer to ${branchName(Number(m.querySelector('#t-to').value))}`, local: { stock: lines.map((l) => ({ productId: l.p.id, locationId: S.branchId, change: -N(l.qty) })) } });
+          if (r.queued) { toast('Transfer saved on this device — it is sent when the internet is back', 'ok'); close(); after(); return; }
+          const { transfer } = r;
           await refresh(); toast(`Sent ${transfer.transfer_no} — the other branch confirms when it arrives`, 'ok'); close(); after(); openTransfer(transfer.id, after);
         } catch (e) {
           btn.disabled = false;
@@ -122,7 +125,7 @@ function newTransfer(after) {
 }
 
 async function openTransfer(id, after) {
-  let t; try { t = (await get(`/transfers/${id}`)).transfer; } catch (e) { return toast(e.message, 'bad'); }
+  let t; try { t = (await getCached(`/transfers/${id}`)).transfer; } catch (e) { return toast(e.offline ? 'No internet — open this transfer once with internet first' : e.message, 'bad'); }
   const mine = (lid) => isOwner() || lid === S.user.locationId;
   const canReceive = t.status === 'sent' && mine(t.to_location_id);
   const canCancel = t.status === 'sent' && mine(t.from_location_id);
@@ -142,7 +145,7 @@ async function openTransfer(id, after) {
         <div class="sum"><div>From<b>${esc(t.from_name)}</b></div><div>To<b>${esc(t.to_name)}</b></div><div>Sent<b>${fmtDateTime(t.created_at)}</b></div><div>Value<b>${naira(total)}</b></div></div>
         ${table('')}${t.note ? `<p>Note: ${esc(t.note)}</p>` : ''}
         <div class="sign"><span>Sent by: ${esc(t.user_name || '____________________')}</span><span>Received by: ${esc(t.received_by_name || '____________________')}</span></div>` });
-      const r = m.querySelector('#tr'); if (r) r.onclick = async () => { try { await post(`/transfers/${t.id}/receive`); await refresh(); toast('Received — stock added', 'ok'); close(); after(); } catch (e) { toast(e.message, 'bad'); } };
+      const r = m.querySelector('#tr'); if (r) r.onclick = async () => { try { const q = await sendOrQueue('POST', `/transfers/${t.id}/receive`, {}, { label: `Receive ${t.transfer_no}`, local: { stock: (t.lines || []).map((l) => ({ productId: l.product_id, locationId: t.to_location_id, change: N(l.qty) })) } }); if (!q.queued) await refresh(); toast(q.queued ? 'Receipt saved on this device — sent when the internet is back' : 'Received — stock added', 'ok'); close(); after(); } catch (e) { toast(e.message, 'bad'); } };
       const x = m.querySelector('#tx'); if (x) x.onclick = async () => { if (!confirm('Cancel? The stock goes back to the sending branch.')) return; try { await post(`/transfers/${t.id}/cancel`); await refresh(); close(); after(); } catch (e) { toast(e.message, 'bad'); } };
     },
   });

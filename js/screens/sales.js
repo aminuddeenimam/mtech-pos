@@ -1,7 +1,7 @@
 // SALES & INVOICES — history with filters (Orders-screen style), details, returns, cancel, layaway
 import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, toast, modal, debounce, fmtDateTime, fmtDate, emptyState, isoDate, dayStart, downloadCSV, confirmBox } from '../util.js';
-import { S, on, salesList, isManager, get, post, refresh, findCustomer, setting } from '../store.js';
+import { S, on, salesList, isManager, get, post, refresh, findCustomer, setting, sendOrQueue } from '../store.js';
 import { printReceipt, printInvoice, receiptText, shareWhatsApp } from '../print.js';
 import { editInvoice, returnDialog, replaceDialog, cancelDialog, historyDialog } from './aftersale.js';
 
@@ -168,7 +168,8 @@ function layawayPay(s) {
     onOpen: (m, close) => {
       m.querySelector('#l-ok').onclick = async () => {
         try {
-          const r = await post(`/sales/${s.id}/pay`, { amount: N(m.querySelector('#l-a').value), method: m.querySelector('#l-m').value, clientId: 'lp' + Date.now() });
+          const r = await sendOrQueue('POST', `/sales/${s.id}/pay`, { amount: N(m.querySelector('#l-a').value), method: m.querySelector('#l-m').value }, { label: `Payment on ${s.receipt_no}` });
+          if (r.queued) { toast('Payment saved on this device — sent when the internet is back', 'ok'); close(); return; }
           await refresh(); toast(r.sale.status === 'completed' ? 'Fully paid — hand over the goods!' : 'Payment saved', 'ok'); close();
         } catch (e) { toast(e.message, 'bad'); }
       };

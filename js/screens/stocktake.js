@@ -1,7 +1,7 @@
 // STOCK TAKE — count what's really on the shelf, compare with the system, fix the difference
 import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, int, toast, modal, debounce, emptyState, fmtDateTime, fmtDate, downloadCSV, animateCounts, confirmBox } from '../util.js';
-import { S, productList, get, post, put, refresh, branchName, isManager, isOwner } from '../store.js';
+import { S, productList, get, post, put, refresh, branchName, isManager, isOwner, getCached } from '../store.js';
 import { scanWithCamera } from './sell.js';
 import { openAI } from './ai.js';
 import { nativePrint } from '../native.js';
@@ -20,7 +20,7 @@ export async function render(root) {
   const loadMoney = async () => {
     const box = $('#money', root); if (!box) return;
     try {
-      const { settlements } = await get(`/stock-take-settlements?status=${mtab}`);
+      const { settlements } = await getCached(`/stock-take-settlements?status=${mtab}`);
       box.innerHTML = settlements.length ? `<div class="table-wrap"><table class="t responsive"><thead><tr><th>Stock take</th><th>What</th><th class="r">Amount</th><th class="r">Paid</th><th></th></tr></thead><tbody>
         ${settlements.map((x) => {
           const due = N(x.amount) - N(x.paid);
@@ -56,7 +56,7 @@ export async function render(root) {
     });
   };
   const decideDialog = async (x) => {
-    let staff = []; try { staff = (await get('/users')).users.filter((u) => u.active && u.role !== 'viewer'); } catch { /* offline */ }
+    let staff = []; try { staff = (await getCached('/users')).users.filter((u) => u.active && u.role !== 'viewer'); } catch { /* offline */ }
     const short = x.kind === 'short';
     modal({
       title: short ? 'Missing value: decide' : 'Extra value: decide',
@@ -84,7 +84,7 @@ export async function render(root) {
   window.addEventListener('mtech:stmoney', onMoney);
   const load = async () => {
     try {
-      const { stockTakes } = await get('/stock-takes');
+      const { stockTakes } = await getCached('/stock-takes');
       $('#list', root).innerHTML = stockTakes.length ? `<div class="table-wrap"><table class="t responsive"><thead><tr><th>Stock take</th><th class="hide-sm">Started</th><th>Progress</th><th>Status</th></tr></thead><tbody>
         ${stockTakes.map((t) => `<tr class="click" data-id="${t.id}"><td><b>${esc(t.title)}</b><div class="tiny muted">${esc(t.take_no)}${t.scope_category ? ' · ' + esc(t.scope_category) : ' · all products'}</div></td>
           <td class="hide-sm small">${fmtDateTime(t.started_at)}</td>
@@ -154,7 +154,7 @@ function openTake(id, onChange) {
         m.querySelector('#tk-apply').classList.toggle('hide', !open || !isManager());
         m.querySelector('#tk-cancel').classList.toggle('hide', !open || !isManager());
       };
-      const load = async () => { try { take = (await get(`/stock-takes/${id}`)).stockTake; draw(); } catch (e) { toast(e.message, 'bad'); } };
+      const load = async () => { try { take = (await getCached(`/stock-takes/${id}`)).stockTake; draw(); } catch (e) { toast(e.message, 'bad'); } };
       const send = async (lines) => {
         try { await put(`/stock-takes/${id}/count`, { lines }); await load(); } catch (e) { toast(e.message, 'bad'); }
       };
@@ -189,7 +189,7 @@ function openTake(id, onChange) {
       m.querySelector('#tk-apply').onclick = async () => {
         const s = take.summary;
         let staff = [];
-        try { staff = (await get('/users')).users.filter((u) => u.active && u.role !== 'viewer'); } catch { /* offline: no list */ }
+        try { staff = (await getCached('/users')).users.filter((u) => u.active && u.role !== 'viewer'); } catch { /* offline: no list */ }
         const short = -s.shortValue; const over = s.overValue;
         modal({
           title: 'Finish & correct stock',

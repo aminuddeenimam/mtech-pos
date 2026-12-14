@@ -1,9 +1,9 @@
 // M-Tech POS service worker — keeps the app opening without internet.
 // Bump VERSION on every release so phones pick up the new files.
-const VERSION = 'mtech-pos-v2.16.2';
+const VERSION = 'mtech-pos-v2.17.0';
 const SHELL = [
   './', './index.html', './manifest.json', './css/app.css',
-  './js/app.js', './js/theme-boot.js', './js/sw-boot.js', './js/api.js', './js/db.js', './js/store.js', './js/util.js', './js/icons.js', './js/print.js', './js/chart.js', './js/native.js',
+  './js/app.js', './js/theme-boot.js', './js/sw-boot.js', './js/api.js', './js/vault.js', './js/db.js', './js/store.js', './js/util.js', './js/icons.js', './js/print.js', './js/chart.js', './js/native.js',
   './js/screens/dashboard.js', './js/screens/sell.js', './js/screens/sales.js', './js/screens/customers.js', './js/screens/products.js',
   './js/screens/purchasing.js', './js/screens/transfers.js', './js/screens/stocktake.js', './js/screens/till.js', './js/screens/reports.js',
   './js/screens/settings.js', './js/screens/ai.js', './js/screens/lookup.js', './js/screens/aftersale.js', './js/screens/faulty.js', './js/screens/requests.js', './js/screens/chat.js', './js/screens/zakat.js', './js/photos.js', './js/idcard.js', './vendor/qrcode.js', './js/pdf.js', './vendor/pdf-font.js', './vendor/jspdf.umd.min.js', './vendor/jspdf.plugin.autotable.min.js',
@@ -22,9 +22,10 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.hostname.includes('onrender.com')) return; // never cache the API
-  // App files: network first (fresh after a release), fall back to cache offline. Fonts: cache first.
   const fontish = url.hostname.includes('fonts.g');
+  // only the app's own files (and fonts) are cached — never the server's answers, whatever its address
+  if (e.request.method !== 'GET' || (url.origin !== location.origin && !fontish) || url.pathname.includes('/api/')) return;
+  // App files: network first (fresh after a release), fall back to cache offline. Fonts: cache first.
   e.respondWith(
     fontish
       ? caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); return res; }))

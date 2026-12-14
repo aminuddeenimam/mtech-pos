@@ -4,7 +4,7 @@
 // Stock value and customer debts come from the server; cash, bank, other assets, debts owed and the gold price
 // are typed in by the owner and kept private (never sent to staff devices).
 import { icon } from '../icons.js';
-import { $, esc, naira, N, int, toast, isoDate } from '../util.js';
+import { $, esc, naira, N, int, toast, isoDate, emptyState } from '../util.js';
 import { get, put } from '../store.js';
 import { printReport } from '../print.js';
 
@@ -13,7 +13,7 @@ const LUNAR_YEAR_DAYS = 354;
 export async function render(root) {
   root.innerHTML = '<div class="skel" style="height:320px"></div>';
   let d;
-  try { d = await get('/reports/zakat'); } catch (e) { root.innerHTML = `<div class="card">${e.message}</div>`; return; }
+  try { d = await get('/reports/zakat'); } catch (e) { root.innerHTML = `<div class="card">${emptyState('wifiOff', e.offline ? 'Zakat needs internet' : 'Could not load', e.offline ? 'Stock values, gold price and customer debts come from the server. Open this again when the internet is back.' : e.message)}</div>`; return; }
   const s = d.saved || {};
   const live = d.live || {};
   const f = {

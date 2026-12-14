@@ -1,9 +1,9 @@
 // App shell: sign-in, sidebar, top bar, routing between screens
 import { icon } from './icons.js';
 import { $, $$, esc, toast, initials, greeting, modal, confirmBox, fmtDateTime } from './util.js';
-import { S, on, boot, login, afterLogin, logout, isOwner, isManager, isViewer, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI, pollNotes, readNotes } from './store.js';
+import { S, on, boot, login, afterLogin, logout, isOwner, isManager, isViewer, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI, pollNotes, readNotes, rememberOffline } from './store.js';
 import { openAI } from './screens/ai.js';
-import { api } from './api.js';
+import { api, getToken, setToken } from './api.js';
 
 const SCREENS = {
   dashboard: { title: 'Dashboard', icon: 'grid', load: () => import('./screens/dashboard.js') },
@@ -85,7 +85,8 @@ function renderLogin() {
       $('#lp').value = ''; $('#lu').value = ''; // nothing left behind for the browser to offer to save
       const enter = () => { renderShell(); go(location.hash.slice(2) || home()); toast(`${greeting()}, ${S.user.name.split(' ')[0]}!`, 'ok'); };
       if (u.mustChange) {
-        forceNewPassword(pw, async () => { await afterLogin(S.user); S.user.mustChangePassword = false; enter(); });
+        const uname = $('#lu').value.trim() || S.user.username;
+        forceNewPassword(pw, async (newPw) => { await rememberOffline(S.user.username || uname, newPw, S.user, getToken()); await afterLogin(S.user); S.user.mustChangePassword = false; enter(); });
         return;
       }
       enter();
@@ -113,7 +114,7 @@ function forceNewPassword(current, onDone) {
         if (a.length < 8 || !/[a-zA-Z]/.test(a) || !/[0-9]/.test(a)) return toast('At least 8 characters, with letters and numbers', 'bad');
         if (a !== b) return toast('The two passwords do not match', 'bad');
         if (a === current) return toast('Choose a different password', 'bad');
-        try { await api('/auth/change-password', { method: 'POST', body: { currentPassword: current, newPassword: a } }); toast('Password changed', 'ok'); close(); if (onDone) await onDone(); }
+        try { await api('/auth/change-password', { method: 'POST', body: { currentPassword: current, newPassword: a } }); toast('Password changed', 'ok'); close(); if (onDone) await onDone(a); }
         catch (e) { toast(e.message, 'bad'); }
       };
     },
@@ -201,10 +202,9 @@ function accountMenu() {
       if (sel) sel.onchange = async () => { await setBranch(sel.value); close(); renderShell(); go(current); };
       m.querySelector('#am-pass').onclick = () => { close(); location.hash = '#/settings'; setTimeout(() => window.dispatchEvent(new Event('mtech:change-password')), 300); };
       m.querySelector('#am-out').onclick = async () => {
-        try { await logout(); } catch (e) {
-          if (!(await confirmBox('Unsent work', `${esc(e.message)} Sign out anyway? Unsent sales will be lost.`, { ok: 'Sign out anyway', danger: true }))) return;
-          await logout(true);
-        }
+        const n = S.outbox.filter((o) => !o.failed).length;
+        if (n && !(await confirmBox('Work not sent yet', `${n} item(s) have not reached the server yet. They stay safely on this device and are sent automatically the next time you sign in with internet.`, { ok: 'Sign out' }))) return;
+        await logout(true);
         close(); renderLogin();
       };
     },
@@ -292,9 +292,31 @@ window.addEventListener('mtech:update', () => {
 window.addEventListener('hashchange', () => { if (S.user) go(location.hash.slice(2) || home()); });
 let loggingOut = false;
 window.addEventListener('mtech:logout', () => {
-  if (loggingOut) return; loggingOut = true;
-  logout(true).then(renderLogin).finally(() => { loggingOut = false; });
-  toast('Please sign in again', 'bad');
+  if (loggingOut || !S.user) return; loggingOut = true;
+  // keep the person in the app: ask for the password again (nothing on screen or waiting to be sent is lost)
+  modal({
+    title: 'Sign in again', dismissable: false,
+    body: `<p class="small muted" style="margin-top:0">Your sign-in has ended${S.offlineSession ? ' (you were working offline)' : ''}. Enter your password to carry on${S.outbox.length ? ` — ${S.outbox.length} saved item(s) will then be sent` : ''}.</p>
+      <label class="field"><span>Password for ${esc(S.user.name)}</span><input class="input" type="password" id="ra-p" autocomplete="off"></label>
+      <div id="ra-err" class="small" style="color:var(--bad);min-height:18px"></div>`,
+    foot: '<button class="btn" id="ra-out" style="margin-right:auto">Sign out</button><button class="btn primary" id="ra-ok">Continue</button>',
+    onOpen: (m, close) => {
+      const go2 = async () => {
+        const b = m.querySelector('#ra-ok'); b.disabled = true; m.querySelector('#ra-err').textContent = '';
+        try {
+          const r = await api('/auth/login', { method: 'POST', body: { username: S.user.username, password: m.querySelector('#ra-p').value } });
+          setToken(r.token); S.offlineSession = false;
+          await rememberOffline(S.user.username, m.querySelector('#ra-p').value, r.user, r.token);
+          for (const op of S.outbox) if (op.userId === r.user.id) op.auth = r.token;
+          close(); loggingOut = false; toast('Signed in again', 'ok'); syncNow();
+        } catch (e) { m.querySelector('#ra-err').textContent = e.offline ? 'Still no internet — try again when it is back.' : e.message; b.disabled = false; }
+      };
+      m.querySelector('#ra-ok').onclick = go2;
+      m.querySelector('#ra-p').onkeydown = (e) => { if (e.key === 'Enter') go2(); };
+      m.querySelector('#ra-out').onclick = async () => { close(); await logout(true); loggingOut = false; renderLogin(); };
+      setTimeout(() => m.querySelector('#ra-p').focus(), 50);
+    },
+  });
 });
 on((what) => { if (['sync', 'online', 'data', 'ai'].includes(what)) updateStatus(); if (what === 'notes') drawDots(); if (what === 'auth' && !S.user) renderLogin(); });
 

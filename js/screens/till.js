@@ -1,9 +1,9 @@
 // TILL & EXPENSES — open the day with a float, record expenses, end-of-day count (Z report)
 import { icon } from '../icons.js';
-import { $, $$, esc, naira, N, toast, modal, emptyState, fmtDateTime, fmtTime, fmtDate, animateCounts, compressImage, isoDate, waLink } from '../util.js';
+import { $, $$, esc, naira, N, toast, modal, emptyState, fmtDateTime, fmtTime, fmtDate, animateCounts, compressImage, isoDate, waLink, offlineNote } from '../util.js';
 import { printReport } from '../print.js';
 import { openExternal } from '../native.js';
-import { S, isManager, get, post, del, recordExpense, branchName } from '../store.js';
+import { S, isManager, get, post, del, recordExpense, branchName, sendOrQueue, getCached } from '../store.js';
 import { nativePrint } from '../native.js';
 
 const CATS = ['Transport', 'Food', 'Electricity / fuel', 'Rent', 'Salary / wages', 'Repairs', 'Packaging', 'Data / airtime', 'Other'];
@@ -21,18 +21,26 @@ export async function render(root) {
   async function drawTill() {
     const el = $('#till', root);
     let r;
-    try { r = await get('/till/current'); } catch (e) { el.innerHTML = emptyState('wifiOff', 'Till needs internet', e.message); return; }
+    try { r = await getCached('/till/current'); } catch (e) {
+      // never loaded on this device: still let them open or close the till offline
+      el.innerHTML = `${emptyState('wifiOff', 'No internet', 'The till summary shows when the internet is back. You can still open or close the till — it is saved and sent later.')}
+        <div class="row wrap" style="gap:10px;justify-content:center;margin-top:10px"><input class="input" id="off-float" type="number" min="0" placeholder="Opening cash ₦" style="max-width:180px"><button class="btn primary" id="off-open">Open till</button>
+        <input class="input" id="off-count" type="number" min="0" placeholder="Cash counted ₦" style="max-width:180px"><button class="btn" id="off-close">Close till</button></div>`;
+      $('#off-open', el).onclick = async () => { await sendOrQueue('POST', '/till/open', { openingFloat: N($('#off-float', el).value) }, { label: 'Open till' }); toast('Till opening saved on this device — sent when the internet is back', 'ok'); };
+      $('#off-close', el).onclick = async () => { if ($('#off-count', el).value === '') return toast('Enter the cash you counted', 'bad'); await sendOrQueue('POST', '/till/close', { countedCash: N($('#off-count', el).value) }, { label: 'Close till' }); toast('Till closing saved on this device — sent when the internet is back', 'ok'); };
+      return;
+    }
     if (!r.session) {
-      el.innerHTML = `<div class="hero card" style="margin:-20px -20px 0;border-radius:var(--r-lg)"><span class="orb a"></span><span class="orb b"></span>
+      el.innerHTML = `${offlineNote(r)}<div class="hero card" style="margin:-20px -20px 0;border-radius:var(--r-lg)"><span class="orb a"></span><span class="orb b"></span>
         <div style="position:relative"><div class="eyebrow">${esc(branchName(S.branchId))}</div><h2>The till is closed</h2>
         <p style="opacity:.8;margin-top:-6px">Count the cash in the drawer to start the day.</p>
         <div class="row" style="max-width:420px"><input class="input big" id="float" type="number" min="0" placeholder="Opening cash ₦" style="background:#fff;color:#0f1d33">
         <button class="btn gold lg" id="open">Open till</button></div></div></div>`;
-      $('#open', el).onclick = async () => { try { await post('/till/open', { openingFloat: N($('#float', el).value), clientId: 'ts' + Date.now() }); toast('Till opened — good sales today!', 'ok'); drawTill(); drawExp(); } catch (e) { toast(e.message, 'bad'); } };
+      $('#open', el).onclick = async () => { try { const r = await sendOrQueue('POST', '/till/open', { openingFloat: N($('#float', el).value) }, { label: 'Open till' }); toast(r.queued ? 'Till opening saved on this device — sent when the internet is back' : 'Till opened — good sales today!', 'ok'); drawTill(); drawExp(); } catch (e) { toast(e.message, 'bad'); } };
       return;
     }
     const s = r.session;
-    el.innerHTML = `<div class="card-head"><h3>Till open</h3><span class="pill ok">since ${fmtTime(s.opened_at)} · ${esc(s.opened_by_name || '')}</span></div>
+    el.innerHTML = `${offlineNote(r)}<div class="card-head"><h3>Till open</h3><span class="pill ok">since ${fmtTime(s.opened_at)} · ${esc(s.opened_by_name || '')}</span></div>
       <div class="grid g3 keep2 stagger">
         <div class="stat"><div class="lbl">Sales</div><div class="val num" data-count="${N(r.sales.total)}" data-fmt="money">₦0</div><div class="sub">${r.sales.count} sales${r.sales.voids ? ` · ${r.sales.voids} cancelled` : ''}</div></div>
         <div class="stat"><div class="lbl">Credit given</div><div class="val num" data-count="${N(r.sales.credit_given)}" data-fmt="money">₦0</div></div>
@@ -68,7 +76,7 @@ export async function render(root) {
         };
         m.querySelector('#cok').onclick = async () => {
           if (cc.value === '') return toast('Enter the cash you counted', 'bad');
-          try { const z = await post('/till/close', { countedCash: N(cc.value), note: m.querySelector('#cn').value }); close(); zReport(z); drawTill(); drawHist(); } catch (e) { toast(e.message, 'bad'); }
+          try { const z = await sendOrQueue('POST', '/till/close', { countedCash: N(cc.value), note: m.querySelector('#cn').value }, { label: 'Close till' }); close(); if (z.queued) toast('Till closing saved on this device — the closing report appears in Till history when the internet is back', 'ok'); else zReport(z); drawTill(); drawHist(); } catch (e) { toast(e.message, 'bad'); }
         };
       },
     });

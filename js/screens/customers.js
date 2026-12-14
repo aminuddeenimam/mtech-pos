@@ -1,7 +1,7 @@
 // CUSTOMERS & DEBTS — invoices per customer, one-click outstanding statement, payments
 import { icon } from '../icons.js';
 import { $, $$, esc, naira, N, toast, modal, debounce, initials, emptyState, fmtDate, fmtDateTime, ago, animateCounts, waLink, downloadCSV } from '../util.js';
-import { S, on, customerList, addCustomer, recordDebtPayment, findCustomer, isManager, get, post, put, refresh, salesList } from '../store.js';
+import { S, on, customerList, addCustomer, recordDebtPayment, findCustomer, isManager, get, post, put, refresh, salesList, sendOrQueue } from '../store.js';
 import { printOutstanding, outstandingText, shareWhatsApp, printInvoice, printReport } from '../print.js';
 
 export function customerForm(existing = null) {
@@ -30,7 +30,7 @@ export function customerForm(existing = null) {
           }
           try {
             let out;
-            if (existing) { await put(`/customers/${existing.id}`, data); await refresh(); out = findCustomer(existing.id); }
+            if (existing) { const r = await sendOrQueue('PUT', `/customers/${existing.id}`, { ...data }, { label: `Edit ${existing.name}` }); if (r.queued) { Object.assign(existing, data); toast('Saved on this device — sent when the internet is back', 'ok'); } else await refresh(); out = findCustomer(existing.id) || existing; }
             else out = await addCustomer(data);
             close(); toast(existing ? 'Saved' : 'Customer added', 'ok'); resolve(out);
           } catch (e) { toast(e.message, 'bad'); }

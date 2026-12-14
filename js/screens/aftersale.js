@@ -2,7 +2,7 @@
 // swap a faulty item under warranty, cancel a sale, see the invoice history, print a return slip.
 import { icon } from '../icons.js';
 import { $, esc, naira, N, toast, modal, fmtDateTime, fmtDate } from '../util.js';
-import { S, productList, findCustomer, post, get, refresh, isManager, setting, sellPriceOf, qtyOf } from '../store.js';
+import { S, productList, findCustomer, post, get, refresh, isManager, setting, sellPriceOf, qtyOf, sendOrQueue } from '../store.js';
 import { printReport } from '../print.js';
 import { pickCustomer } from './customers.js';
 
@@ -197,10 +197,13 @@ export function returnDialog(s) {
         const method = m.querySelector('#r-m').value;
         const btn = m.querySelector('#r-ok'); btn.disabled = true;
         try {
-          const r = await post(`/sales/${s.id}/returns`, { clientId: 'rt' + Date.now(), lines: rl, refundMethod: method, reason });
-          await refresh(); close(); toast(`Return done — ${naira(r.amount)}`, 'ok');
-          const items = rl.map((x) => { const l = lines.find((y) => y.id === x.saleLineId); return { name: l.name, qty: x.qty, amount: (N(l.line_total) / l.qty) * x.qty, toStock: x.toStock }; });
-          returnDone(s, { items, amount: r.amount, method, reason });
+          const items = rl.map((x) => { const l = lines.find((y) => y.id === x.saleLineId); return { name: l.name, qty: x.qty, amount: (N(l.line_total) / l.qty) * x.qty, toStock: x.toStock, productId: l.product_id }; });
+          const r = await sendOrQueue('POST', `/sales/${s.id}/returns`, { lines: rl, refundMethod: method, reason }, { label: `Return on ${s.receipt_no}`,
+            local: { stock: items.filter((x) => x.toStock && x.productId).map((x) => ({ productId: x.productId, locationId: s.location_id, change: x.qty })) } });
+          const amount = r.queued ? items.reduce((a, x) => a + x.amount, 0) : r.amount;
+          if (!r.queued) await refresh();
+          close(); toast(r.queued ? `Return of ${naira(amount)} saved on this device — sent when the internet is back` : `Return done — ${naira(amount)}`, 'ok');
+          returnDone(s, { items, amount, method, reason });
         } catch (e) { toast(e.message, 'bad'); btn.disabled = false; }
       };
     },
@@ -267,7 +270,11 @@ export function cancelDialog(s, after) {
     onOpen: (m, close) => {
       m.querySelector('#v-ok').onclick = async () => {
         const reason = [m.querySelector('#v-why').value, m.querySelector('#v-note').value].filter(Boolean).join(' — ');
-        try { await post(`/sales/${s.id}/void`, { reason }); await refresh(); toast('Sale cancelled', 'ok'); close(); if (after) after(); } catch (e) { toast(e.message, 'bad'); }
+        try {
+          const r = await sendOrQueue('POST', `/sales/${s.id}/void`, { reason }, { label: `Cancel ${s.receipt_no}`, local: { stock: (s.lines || []).filter((l) => l.product_id).map((l) => ({ productId: l.product_id, locationId: s.location_id, change: N(l.qty) })) } });
+          if (!r.queued) await refresh();
+          toast(r.queued ? 'Cancel saved on this device — sent when the internet is back' : 'Sale cancelled', 'ok'); close(); if (after) after();
+        } catch (e) { toast(e.message, 'bad'); }
       };
     },
   });

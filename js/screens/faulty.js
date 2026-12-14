@@ -2,7 +2,7 @@
 // They are kept out of sellable stock until sent back to the supplier, written off, or repaired (back to stock).
 import { icon } from '../icons.js';
 import { $, esc, naira, N, int, toast, modal, fmtDateTime, fmtDate, emptyState, confirmBox } from '../util.js';
-import { S, get, post, put, del, refresh, isManager, isOwner, productList, qtyOf, branchName } from '../store.js';
+import { S, get, post, put, del, refresh, isManager, isOwner, productList, qtyOf, branchName, sendOrQueue, getCached } from '../store.js';
 import { printReport } from '../print.js';
 
 const STATUS = { held: ['In the shop', 'warn'], supplier: ['Sent to supplier', 'info'], written_off: ['Written off', 'grey'], repaired: ['Repaired → stock', 'ok'], good: ['Good return → stock', 'ok'] };
@@ -21,7 +21,7 @@ export async function render(root) {
   const branchQ = () => (isOwner() && S.branchId ? `&locationId=${S.branchId}` : '');
 
   async function load() {
-    try { items = (await get(`/damaged?${tab === 'all' ? '' : 'status=' + tab}${branchQ()}`)).items; } catch (e) { toast(e.message, 'bad'); items = []; }
+    try { items = (await getCached(`/damaged?${tab === 'all' ? '' : 'status=' + tab}${branchQ()}`)).items; } catch (e) { toast(e.message, 'bad'); items = []; }
     draw();
   }
   function draw() {
@@ -113,7 +113,7 @@ function recordDamaged(after) {
       drop.onclick = (e) => { const li = e.target.closest('[data-h]'); if (!li) return; pick = hits[Number(li.dataset.h)]; drop.classList.add('hide'); m.querySelector('#d-q').value = pick.name; m.querySelector('#d-pick').textContent = `${pick.name} — ${qtyOf(pick.id)} in stock`; };
       m.querySelector('#d-ok').onclick = async () => {
         if (!pick) return toast('Choose the item', 'bad');
-        try { await post('/damaged', { productId: pick.id, qty: N(m.querySelector('#d-n').value), reason: m.querySelector('#d-r').value, locationId: S.branchId }); close(); toast('Recorded', 'ok'); await refresh(); after(); } catch (e) { toast(e.message, 'bad'); }
+        try { const r = await sendOrQueue('POST', '/damaged', { productId: pick.id, qty: N(m.querySelector('#d-n').value), reason: m.querySelector('#d-r').value, locationId: S.branchId }, { label: `Faulty: ${pick.name}`, local: { stock: [{ productId: pick.id, locationId: S.branchId, change: -N(m.querySelector('#d-n').value) }] } }); close(); toast(r.queued ? 'Saved on this device — sent when the internet is back' : 'Recorded', 'ok'); if (!r.queued) await refresh(); after(); } catch (e) { toast(e.message, 'bad'); }
       };
     },
   });

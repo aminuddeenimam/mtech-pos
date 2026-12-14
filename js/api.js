@@ -15,14 +15,14 @@ export class ApiError extends Error {
   constructor(message, status, offline = false) { super(message); this.status = status; this.offline = offline; }
 }
 
-export async function api(path, { method = 'GET', body, timeout = 45000 } = {}) {
+export async function api(path, { method = 'GET', body, timeout = 45000, token } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout); // Render's free server can take ~50s to wake up
   let res;
   try {
     res = await fetch(API_BASE + path, {
       method,
-      headers: { 'Content-Type': 'application/json', ...(getToken() ? { Authorization: 'Bearer ' + getToken() } : {}) },
+      headers: { 'Content-Type': 'application/json', ...((token || getToken()) ? { Authorization: 'Bearer ' + (token || getToken()) } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
     });
@@ -34,7 +34,7 @@ export async function api(path, { method = 'GET', body, timeout = 45000 } = {}) 
   let data = {};
   try { data = await res.json(); } catch { /* empty */ }
   if (!res.ok) {
-    if (res.status === 401 && getToken() && !path.startsWith('/auth/login') && !path.startsWith('/auth/logout')) window.dispatchEvent(new Event('mtech:logout'));
+    if (res.status === 401 && !token && getToken() && !path.startsWith('/auth/login') && !path.startsWith('/auth/logout')) window.dispatchEvent(new Event('mtech:logout'));
     const err = new ApiError(data.error || `Request failed (${res.status})`, res.status); err.code = data.code; throw err;
   }
   return data;
