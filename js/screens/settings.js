@@ -1,5 +1,6 @@
 // SETTINGS — account, staff, branches, business & receipt, sales rules, sync centre, activity log
 import { icon } from '../icons.js';
+import { pushSupport, isOn, permission, enablePush, disablePush } from '../push.js';
 import { $, $$, esc, toast, modal, confirmBox, emptyState, fmtDateTime, N, initials, naira, ago } from '../util.js';
 import { S, isOwner, isManager, get, post, put, refresh, failedOps, retryFailed, discardOp, syncNow, branchName, resetDevice } from '../store.js';
 import { api } from '../api.js';
@@ -36,10 +37,13 @@ export async function render(root) {
         <label class="field"><span>Repeat new password</span><input class="input" type="password" id="cp3" autocomplete="new-password"></label></div>
       <button class="btn primary" id="cp-ok" style="margin-top:12px">${icon('key')}Change password</button>
       <p class="small muted">At least 8 characters, with letters and numbers. Changing it signs you out on every other phone and computer.</p>
+      <h3 style="margin-top:22px">${icon('bell').replace('<svg', '<svg style="width:18px;height:18px;vertical-align:-3px"')} Phone notifications</h3>
+      <div id="push-box"><p class="small muted">Checking…</p></div>
       <h3 style="margin-top:22px">${icon('shield').replace('<svg', '<svg style="width:18px;height:18px;vertical-align:-3px"')} Security</h3>
       <p class="small muted" style="margin-top:-6px">Lost a phone, or signed in on someone else's computer? Sign out everywhere — every device will need your password again.</p>
       <button class="btn danger" id="lo-all">${icon('logout')}Sign out on all devices</button>`;
     fillPhotos(body);
+    pushBox($('#push-box', body));
     const savePhoto = async (file) => {
       try { await setMyPhoto(file); forget(u.id); S.user.hasPhoto = !!file; S.user.photoAt = new Date().toISOString(); toast(file ? 'Picture saved' : 'Picture removed', 'ok'); account(); window.dispatchEvent(new Event('mtech:me')); }
       catch (e) { toast(e.message, 'bad'); }
@@ -333,4 +337,24 @@ export async function render(root) {
   const onPw = () => show('account');
   window.addEventListener('mtech:change-password', onPw);
   return () => window.removeEventListener('mtech:change-password', onPw);
+}
+
+// Phone notifications on/off for this phone (Settings → My account)
+async function pushBox(el) {
+  if (!el) return;
+  const s = pushSupport();
+  const what = '<p class="small muted" style="margin-top:-6px">Chat messages, stock sent to your branch, item requests and stock-take charges pop up on this phone — even when the app is closed.</p>';
+  if (s === 'android-app') { el.innerHTML = what + '<p class="small"><b>Not available in the M-Tech Android app.</b> To get notifications, open the POS in <b>Chrome</b> (aminuddeenimam.github.io/mtech-pos), tap ⋮ → <b>Add to Home screen</b>, and turn them on there.</p>'; return; }
+  if (s === 'ios-home') { el.innerHTML = what + '<p class="small"><b>On iPhone:</b> tap <b>Share</b> → <b>Add to Home Screen</b>, open M-Tech POS from the new icon, then turn notifications on here.</p>'; return; }
+  if (s !== 'ok') { el.innerHTML = what + '<p class="small muted">This browser cannot show notifications. Use Chrome.</p>'; return; }
+  const on = await isOn();
+  const blocked = permission() === 'denied';
+  el.innerHTML = what + (blocked
+    ? '<p class="small" style="color:var(--bad)">Notifications are blocked for this site. Open the browser\'s site settings (the lock or ⋮ menu → Site settings → Notifications → Allow), then come back here.</p>'
+    : `<div class="row wrap" style="gap:8px"><span class="pill ${on ? 'ok' : ''}">${on ? 'On for this phone' : 'Off for this phone'}</span>
+        ${on ? `<button class="btn sm" id="pb-test">${icon('send')}Send me a test</button><button class="btn sm ghost" id="pb-off">Turn off</button>` : `<button class="btn sm gold" id="pb-on">${icon('bell')}Turn on notifications</button>`}</div>`);
+  const b = (id) => el.querySelector(id);
+  if (b('#pb-on')) b('#pb-on').onclick = async () => { try { await enablePush(); toast('Notifications are on for this phone', 'ok'); } catch (e) { toast(e.message, 'bad'); } pushBox(el); };
+  if (b('#pb-off')) b('#pb-off').onclick = async () => { await disablePush(); toast('Notifications turned off for this phone', 'ok'); pushBox(el); };
+  if (b('#pb-test')) b('#pb-test').onclick = async () => { try { await api('/push/test', { method: 'POST' }); toast('Sent — lock the phone or switch app to see it', 'ok'); } catch (e) { toast(e.message, 'bad'); } };
 }

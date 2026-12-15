@@ -4,6 +4,7 @@ import { $, $$, esc, toast, initials, greeting, modal, confirmBox, fmtDateTime }
 import { S, on, boot, login, afterLogin, logout, isOwner, isManager, isViewer, branch, setBranch, syncNow, pendingCount, failedOps, refreshMe, checkAI, pollNotes, readNotes, rememberOffline } from './store.js';
 import { openAI } from './screens/ai.js';
 import { api, getToken, setToken } from './api.js';
+import { shouldAsk, askLater, enablePush, syncPush } from './push.js';
 
 const SCREENS = {
   dashboard: { title: 'Dashboard', icon: 'grid', load: () => import('./screens/dashboard.js') },
@@ -83,7 +84,7 @@ function renderLogin() {
       const pw = $('#lp').value;
       const u = await login($('#lu').value.trim(), pw);
       $('#lp').value = ''; $('#lu').value = ''; // nothing left behind for the browser to offer to save
-      const enter = () => { renderShell(); go(location.hash.slice(2) || home()); toast(`${greeting()}, ${S.user.name.split(' ')[0]}!`, 'ok'); };
+      const enter = () => { renderShell(); go(location.hash.slice(2) || home()); toast(`${greeting()}, ${S.user.name.split(' ')[0]}!`, 'ok'); setTimeout(offerPush, 4000); };
       if (u.mustChange) {
         const uname = $('#lu').value.trim() || S.user.username;
         forceNewPassword(pw, async (newPw) => { await rememberOffline(S.user.username || uname, newPw, S.user, getToken()); await afterLogin(S.user); S.user.mustChangePassword = false; enter(); });
@@ -236,6 +237,31 @@ function updateStatus() {
   if (badge) { badge.textContent = f || n; badge.classList.toggle('hide', !n); badge.style.background = f ? 'var(--bad)' : 'var(--warn)'; }
   $('#sync-btn').classList.toggle('spin', S.syncing);
   const fab = $('#ai-fab'); if (fab) fab.classList.toggle('hide', !S.aiEnabled);
+}
+
+// ---------- Phone notifications ----------
+// A small card offering notifications (the phone itself asks "Allow?" only after a tap). Not more than once a week.
+function offerPush() {
+  if (!S.user || !shouldAsk() || document.getElementById('push-ask')) return;
+  const bar = document.createElement('div');
+  bar.id = 'push-ask'; bar.className = 'toast push-ask';
+  bar.innerHTML = `${icon('bell')}<div class="grow"><b>Get phone notifications?</b><div class="tiny">Chat messages, transfers and requests — even when the app is closed.</div></div>
+    <button class="btn gold sm" id="pa-yes">Turn on</button><button class="btn ghost sm" id="pa-no">Not now</button>`;
+  bar.querySelector('svg').style.cssText = 'width:20px;height:20px;flex:none';
+  document.body.appendChild(bar);
+  bar.querySelector('#pa-no').onclick = () => { askLater(); bar.remove(); };
+  bar.querySelector('#pa-yes').onclick = async () => {
+    try { await enablePush(); toast('Notifications are on for this phone', 'ok'); } catch (e) { askLater(); toast(e.message, 'bad'); }
+    bar.remove();
+  };
+}
+// Messages from the service worker: a tapped notification opens its screen; a push while open refreshes the dots
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const m = e.data || {};
+    if (m.type === 'mtech-open' && S.user && typeof m.hash === 'string' && m.hash.startsWith('#/')) location.hash = m.hash;
+    if (m.type === 'mtech-push' && S.user) { try { pollNotes(); } catch { /* ignore */ } }
+  });
 }
 
 // ---------- Screen opening animation ----------
@@ -436,5 +462,6 @@ document.addEventListener('keydown', (e) => {
   if (!signedIn) return renderLogin();
   renderShell();
   go(location.hash.slice(2) || home());
-  syncNow().then(() => { refreshMe(); checkAI(); });
+  syncNow().then(() => { refreshMe(); checkAI(); syncPush(); });
+  setTimeout(offerPush, 6000);
 })();

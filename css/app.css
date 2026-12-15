@@ -635,3 +635,7 @@ table.t tr.tot td { font-weight: 800; border-top: 2px solid var(--navy, #0b1f3a)
 .zk-line-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 130px 34px; gap: 8px; margin-top: 6px; align-items: center; }
 @media (max-width: 640px) { .zk-line-row { grid-template-columns: minmax(0, 1fr) 110px; } .zk-line-row .num { grid-column: 1; } }
 .offline-note { margin: 0 0 12px; padding: 9px 12px; border-radius: 12px; background: rgba(201, 162, 63, .14); border: 1px solid rgba(201, 162, 63, .35); font-size: .82rem; }
+/* "Get phone notifications?" card */
+.push-ask { position: fixed; left: 50%; transform: translateX(-50%); bottom: 96px; z-index: 95; gap: 12px; max-width: min(560px, calc(100vw - 24px)); width: max-content; align-items: center; }
+@media (min-width: 900px) { .push-ask { bottom: 24px; } }
+.push-ask .btn.ghost { color: #fff; } .push-ask .tiny { opacity: .8; font-weight: 500; }

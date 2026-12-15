@@ -2,6 +2,7 @@
 // Reads come from the device copy (IndexedDB). Sales, customers, debt payments and expenses work offline:
 // they are saved on the device, shown at once, and sent to the server in order when the internet is back.
 import { api, getToken, setToken, withLoc } from './api.js';
+import { syncPush, pushSignOut } from './push.js';
 import { idb } from './db.js';
 import { uid, N } from './util.js';
 import * as vault from './vault.js';
@@ -139,6 +140,7 @@ export async function afterLogin(user, { offline = false } = {}) {
   if (!S.branchId) S.branchId = (S.locations[0] || {}).id || null;
   localStorage.setItem('mtech_branch', S.branchId || '');
   checkAI();
+  if (!offline) syncPush(); // this phone's notifications now go to the person signed in
   return data.user;
 }
 
@@ -149,6 +151,7 @@ function resetMemory() {
 
 export async function logout(force = false) {
   // unsent work is never lost: it stays on this device and is sent (in its maker's name) at the next sign-in with internet
+  await pushSignOut(); // the next person on this phone must not get this person's alerts
   try { await api('/auth/logout', { method: 'POST', timeout: 8000 }); } catch { /* offline: the sign-in still expires on its own */ }
   setToken(null); offlinePw = null; S.offlineSession = false;
   S.user = null; S.mustChange = false;
@@ -341,7 +344,7 @@ async function pushAll() {
       await api(path, { method: op.method, body: op.body, token: mine ? undefined : op.auth });
     } catch (e) {
       if (!mine && e.status === 401) { op.waitingFor = op.userName; waiting.add(op); continue; }
-      if (e.offline || e.status >= 500 || e.status === 401) throw e;
+      if (e.offline || e.status >= 500 || e.status === 401 || e.code === 'in_progress') throw e; // 'in_progress': the server is still saving an earlier copy — try again later
       await markFailed(op, e.message);
       continue;
     }
