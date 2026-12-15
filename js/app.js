@@ -264,6 +264,8 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+window.addEventListener('mtech:push', () => { if (S.user) { try { pollNotes(); } catch { /* ignore */ } } }); // Android app: alert arrived while open
+
 // ---------- Screen opening animation ----------
 // The new screen grows out of the tab or tile that was tapped, like a bubble opening from that spot.
 let tapFrom = null;

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon: a white "M" (Android draws it in one colour) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M3,20V4h3.2L12,12.2L17.8,4H21v16h-3.2V9.4L12,17.4L6.2,9.4V20Z" />
+</vector>

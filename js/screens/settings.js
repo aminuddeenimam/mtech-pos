@@ -1,10 +1,10 @@
 // SETTINGS — account, staff, branches, business & receipt, sales rules, sync centre, activity log
 import { icon } from '../icons.js';
-import { pushSupport, isOn, permission, enablePush, disablePush } from '../push.js';
+import { pushSupport, isOn, permission, enablePush, disablePush, openPhoneSettings } from '../push.js';
 import { $, $$, esc, toast, modal, confirmBox, emptyState, fmtDateTime, N, initials, naira, ago } from '../util.js';
 import { S, isOwner, isManager, get, post, put, refresh, failedOps, retryFailed, discardOp, syncNow, branchName, resetDevice } from '../store.js';
 import { api } from '../api.js';
-import { saveTextFile } from '../native.js';
+import { saveTextFile, openExternal } from '../native.js';
 import { setMyPhoto, fillPhotos, forget } from '../photos.js';
 import { downloadIdCards } from '../idcard.js';
 const ROLE_LABEL = { cashier: 'Cashier — sells', viewer: 'Viewer — price check only', manager: 'Manager — runs a branch', owner: 'Owner — everything' };
@@ -344,11 +344,17 @@ async function pushBox(el) {
   if (!el) return;
   const s = pushSupport();
   const what = '<p class="small muted" style="margin-top:-6px">Chat messages, stock sent to your branch, item requests and stock-take charges pop up on this phone — even when the app is closed.</p>';
-  if (s === 'android-app') { el.innerHTML = what + '<p class="small"><b>Not available in the M-Tech Android app.</b> To get notifications, open the POS in <b>Chrome</b> (aminuddeenimam.github.io/mtech-pos), tap ⋮ → <b>Add to Home screen</b>, and turn them on there.</p>'; return; }
+  if (s === 'android-old') { el.innerHTML = what + `<p class="small"><b>Update the M-Tech app to get notifications.</b> Download the newest app, install it over this one (your data stays), then come back here.</p><button class="btn sm gold" id="pb-apk">${icon('download')}Download the newest app</button>`;
+    el.querySelector('#pb-apk').onclick = () => openExternal('https://github.com/aminuddeenimam/mtech-pos/releases/latest/download/MTech-POS.apk'); return; }
+  if (s === 'android-setup') { el.innerHTML = what + '<p class="small muted">Not switched on for the app yet. The owner connects it once (Firebase), then this button appears.</p>'; return; }
   if (s === 'ios-home') { el.innerHTML = what + '<p class="small"><b>On iPhone:</b> tap <b>Share</b> → <b>Add to Home Screen</b>, open M-Tech POS from the new icon, then turn notifications on here.</p>'; return; }
-  if (s !== 'ok') { el.innerHTML = what + '<p class="small muted">This browser cannot show notifications. Use Chrome.</p>'; return; }
+  if (s !== 'ok' && s !== 'android-native') { el.innerHTML = what + '<p class="small muted">This browser cannot show notifications. Use Chrome.</p>'; return; }
   const on = await isOn();
   const blocked = permission() === 'denied';
+  if (blocked && s === 'android-native') {
+    el.innerHTML = what + `<p class="small" style="color:var(--bad)">Notifications are blocked for M-Tech POS on this phone.</p><button class="btn sm gold" id="pb-set">${icon('settings')}Open phone settings</button>`;
+    el.querySelector('#pb-set').onclick = () => { openPhoneSettings(); setTimeout(() => pushBox(el), 4000); }; return;
+  }
   el.innerHTML = what + (blocked
     ? '<p class="small" style="color:var(--bad)">Notifications are blocked for this site. Open the browser\'s site settings (the lock or ⋮ menu → Site settings → Notifications → Allow), then come back here.</p>'
     : `<div class="row wrap" style="gap:8px"><span class="pill ${on ? 'ok' : ''}">${on ? 'On for this phone' : 'Off for this phone'}</span>

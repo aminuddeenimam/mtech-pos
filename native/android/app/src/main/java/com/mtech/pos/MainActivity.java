@@ -26,7 +26,13 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
+
+import org.json.JSONObject;
+
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -45,6 +51,49 @@ public class MainActivity extends Activity {
     private static final String APP_HOST = "aminuddeenimam.github.io";
     private static final int REQ_CAMERA = 11;
     private static final int REQ_FILE = 12;
+    private static final int REQ_NOTIF = 14;
+
+    // ---------- Phone notifications (Firebase Cloud Messaging) ----------
+    private static WeakReference<MainActivity> current = new WeakReference<>(null);
+    private static volatile boolean visible = false;
+    static boolean onScreen() { return visible; }
+    private static void js(final String code) {
+        final MainActivity a = current.get();
+        if (a == null || a.web == null) return;
+        a.runOnUiThread(() -> a.web.evaluateJavascript(code, null));
+    }
+    /** Google gave this phone a new address: let the web app send it to the server */
+    static void tokenChanged(String token) { js("window.dispatchEvent(new Event('mtech:android-push'))"); }
+    /** A notification arrived while the POS was on screen: refresh the red/blue dots instead of a pop-up */
+    static void pushArrived() { js("window.dispatchEvent(new Event('mtech:push'))"); }
+    private boolean firebaseReady() {
+        try { return !FirebaseApp.getApps(this).isEmpty(); } catch (Throwable t) { return false; }
+    }
+    private String notifPermission() {
+        android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return nm != null && !nm.areNotificationsEnabled() ? "denied" : "granted";
+            boolean asked = getSharedPreferences("mtech", MODE_PRIVATE).getBoolean("notif_asked", false);
+            return asked && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) ? "denied" : "default";
+        }
+        return nm != null && nm.areNotificationsEnabled() ? "granted" : "denied";
+    }
+    private void fetchToken() {
+        if (!firebaseReady()) return;
+        FirebaseMessaging.getInstance().getToken().addOnCompleteListener(t -> {
+            if (t.isSuccessful() && t.getResult() != null) {
+                getSharedPreferences("mtech", MODE_PRIVATE).edit().putString("push_token", t.getResult()).apply();
+                tokenChanged(t.getResult());
+            }
+        });
+    }
+    /** Open the screen a tapped notification points to (e.g. #/chat) */
+    private void openFromNotification(Intent i) {
+        String url = i == null ? null : i.getStringExtra("url");
+        if (url == null || !url.matches("^#/[A-Za-z0-9_\\-/?=&.]*$")) return;
+        i.removeExtra("url");
+        if (web != null) web.evaluateJavascript("location.hash=" + JSONObject.quote(url), null);
+    }
 
     private WebView web;
     private PermissionRequest pendingPermission;
@@ -53,6 +102,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        current = new WeakReference<>(this);
+        Notifs.channel(this);
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#EAF0F7"));
         setContentView(web);
@@ -117,8 +168,27 @@ public class MainActivity extends Activity {
         });
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
-        else web.loadUrl(APP_URL);
+        else {
+            String url = getIntent() == null ? null : getIntent().getStringExtra("url");
+            boolean ok = url != null && url.matches("^#/[A-Za-z0-9_\\-/?=&.]*$");
+            web.loadUrl(ok ? APP_URL + url : APP_URL); // opened by tapping a notification: go straight to that screen
+            if (ok) getIntent().removeExtra("url");
+        }
+        if ("granted".equals(notifPermission())) fetchToken();
     }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openFromNotification(intent);
+    }
+
+    @Override
+    protected void onResume() { super.onResume(); visible = true; current = new WeakReference<>(this); }
+
+    @Override
+    protected void onPause() { super.onPause(); visible = false; }
 
     // ---------- Called from the web app (window.MtechAndroid) ----------
     private class Bridge {
@@ -129,6 +199,43 @@ public class MainActivity extends Activity {
                 String name = (title == null || title.isEmpty()) ? "M-Tech POS" : title;
                 PrintDocumentAdapter adapter = web.createPrintDocumentAdapter(name);
                 pm.print(name, adapter, new PrintAttributes.Builder().build());
+            });
+        }
+
+        /** {"available":true,"permission":"granted|denied|default","token":"..."} */
+        @JavascriptInterface
+        public String pushStatus() {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("available", firebaseReady());
+                o.put("permission", notifPermission());
+                o.put("token", getSharedPreferences("mtech", MODE_PRIVATE).getString("push_token", ""));
+                return o.toString();
+            } catch (Exception e) { return "{\"available\":false}"; }
+        }
+
+        /** Asks "Allow notifications?" (Android 13+), then gets this phone's address from Google */
+        @JavascriptInterface
+        public void requestPush() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    getSharedPreferences("mtech", MODE_PRIVATE).edit().putBoolean("notif_asked", true).apply();
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+                } else {
+                    fetchToken();
+                    js("window.dispatchEvent(new Event('mtech:android-push'))");
+                }
+            });
+        }
+
+        /** Opens this app's notification settings (when the person blocked them earlier) */
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            runOnUiThread(() -> {
+                Intent i = new Intent();
+                if (Build.VERSION.SDK_INT >= 26) { i.setAction(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS); i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()); }
+                else { i.setAction(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS); i.setData(Uri.parse("package:" + getPackageName())); }
+                try { startActivity(i); } catch (ActivityNotFoundException e) { /* ignore */ }
             });
         }
 
@@ -204,6 +311,11 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == REQ_NOTIF) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) fetchToken();
+            js("window.dispatchEvent(new Event('mtech:android-push'))");
+            return;
+        }
         if (code == REQ_CAMERA && pendingPermission != null) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) pendingPermission.grant(pendingPermission.getResources());
             else pendingPermission.deny();

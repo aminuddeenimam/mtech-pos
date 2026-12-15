@@ -1,6 +1,11 @@
 plugins {
     id 'com.android.application'
 }
+// Phone notifications: Firebase reads google-services.json (from the Firebase project).
+// Without the file the app still builds and works — only notifications are off.
+if (file('google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
+}
 
 android {
     namespace 'com.mtech.pos'
@@ -40,4 +45,9 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation platform('com.google.firebase:firebase-bom:33.7.0')
+    implementation 'com.google.firebase:firebase-messaging'
 }
