@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "855060845463",
+    "project_id": "m-tech-pos-f2966",
+    "storage_bucket": "m-tech-pos-f2966.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:855060845463:android:0f5a198a22987cf853ead2",
+        "android_client_info": {
+          "package_name": "com.mtech.pos"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCJgovZbCD7oljkoZWDAJTO7Oy1Zk15ICI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
