@@ -238,6 +238,34 @@ function updateStatus() {
   const fab = $('#ai-fab'); if (fab) fab.classList.toggle('hide', !S.aiEnabled);
 }
 
+// ---------- Screen opening animation ----------
+// The new screen grows out of the tab or tile that was tapped, like a bubble opening from that spot.
+let tapFrom = null;
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[href^="#/"]');
+  if (!a) return;
+  const r = a.getBoundingClientRect();
+  const icon = a.querySelector('svg'); const ir = icon ? icon.getBoundingClientRect() : null;
+  const box = ir && ir.width ? ir : r; // start from the icon itself when there is one
+  tapFrom = { x: box.left + box.width / 2, y: box.top + box.height / 2, at: Date.now(), el: a };
+}, true);
+
+function openFrom(content) {
+  const from = tapFrom; tapFrom = null;
+  if (!from || Date.now() - from.at > 1500) return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!content.animate) return;
+  const c = content.getBoundingClientRect();
+  const x = from.x - c.left; const y = from.y - c.top;
+  const far = Math.hypot(Math.max(x, c.width - x), Math.max(y, c.height - y)) + 40;
+  const easing = 'cubic-bezier(.32,.72,.24,1)';
+  content.animate([
+    { clipPath: `circle(22px at ${x}px ${y}px)`, transform: 'scale(.86)', transformOrigin: `${x}px ${y}px`, opacity: 0.7 },
+    { clipPath: `circle(${far}px at ${x}px ${y}px)`, transform: 'scale(1)', transformOrigin: `${x}px ${y}px`, opacity: 1 },
+  ], { duration: 560, easing });
+  if (from.el && from.el.animate) from.el.animate([{ transform: 'scale(1)' }, { transform: 'scale(.86)' }, { transform: 'scale(1)' }], { duration: 260, easing });
+}
+
 // ---------- Routing ----------
 export async function go(route) {
   let [key, qs] = String(route || '').split('?');
@@ -251,6 +279,7 @@ export async function go(route) {
   document.body.classList.toggle('selling', key === 'sell');
   if (cleanup) { try { cleanup(); } catch { /* ignore */ } cleanup = null; }
   const content = $('#content');
+  openFrom(content);
   content.innerHTML = '<div class="grid g4 keep2"><div class="skel" style="height:110px"></div><div class="skel" style="height:110px"></div><div class="skel" style="height:110px"></div><div class="skel" style="height:110px"></div></div>';
   try {
     const mod = await SCREENS[key].load();
