@@ -10,6 +10,9 @@ const PRESETS = [['today', 'Today'], ['7', '7 days'], ['30', '30 days'], ['month
 
 export async function render(root) {
   let tab = 'overview'; let preset = '30'; let scope = 'branch';
+  // opened from a link like #/reports?tab=markup&cashout=1 (home screen "Cash out" card)
+  const hp = new URLSearchParams(location.hash.split('?')[1] || '');
+  let openCashOut = hp.get('cashout') === '1';
   const range = () => {
     const now = new Date(Date.now() + 1000);
     if (preset === 'today') return [dayStart(), now];
@@ -19,7 +22,8 @@ export async function render(root) {
     if (preset === 'lastmonth') return [monthStart(-1), monthStart()];
     const y = new Date(); return [new Date(y.getFullYear(), 0, 1), now];
   };
-  const tabs = [['overview', 'Overview'], ...(isOwner() ? [['branches', 'Branches']] : []), ...(isManager() ? [['money', 'Money received']] : []), ['buyers', 'Who buys'], ...(isManager() ? [['markup', 'Mark-up'], ['staff', 'Staff']] : []), ['debtors', 'Debtors'], ['stock', 'Stock value'], ...(isManager() ? [['received', 'Stock received'], ['slow', 'Slow sellers']] : [])];
+  const tabs0 = [['overview', 'Overview'], ...(isOwner() ? [['branches', 'Branches']] : []), ...(isManager() ? [['money', 'Money received']] : []), ['buyers', 'Who buys'], ...(isManager() ? [['markup', 'Mark-up'], ['staff', 'Staff']] : []), ['debtors', 'Debtors'], ['stock', 'Stock value'], ...(isManager() ? [['received', 'Stock received'], ['slow', 'Slow sellers']] : [])];
+  const tabs = tabs0; if (tabs.some(([k]) => k === hp.get('tab'))) tab = hp.get('tab');
   root.innerHTML = `<div class="row wrap between" style="margin-bottom:14px">
       <div class="tabs" id="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="row wrap"><div class="tabs" id="pre">${PRESETS.map(([k, l]) => `<button data-p="${k}" class="${k === preset ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -204,6 +208,19 @@ export async function render(root) {
     $('#exp-top', body).onclick = () => downloadCSV('best-sellers.csv', [['Product', 'Qty', 'Revenue', ...(m ? ['Profit'] : [])], ...r.topProducts.map((p) => [p.name, p.qty, N(p.revenue), ...(m ? [N(p.profit)] : [])])]);
   }
 
+  // Big "Cash out" button at the top of the Mark-up report (the cash-out card itself is at the bottom)
+  function cashOutBar() {
+    return `<div class="co-bar" id="co-bar"><div class="grow"><div class="tiny muted">Mark-up ready to cash out</div><b class="num" id="co-total">…</b></div>
+      <button class="btn gold" id="co-go" disabled>${icon('wallet')}Cash out</button></div>`;
+  }
+  function goCashOut() {
+    const box = $('#cashout', body); if (!box) return;
+    const ready = [...box.querySelectorAll('[data-co]:not([disabled])')];
+    if (ready.length === 1) { ready[0].click(); return; } // only one thing to cash out: open it straight away
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    box.firstElementChild && box.firstElementChild.animate([{ boxShadow: '0 0 0 0 rgba(201,162,63,.0)' }, { boxShadow: '0 0 0 6px rgba(201,162,63,.55)' }, { boxShadow: '0 0 0 0 rgba(201,162,63,.0)' }], { duration: 1400 });
+  }
+
   // Cash out mark-up: balances since the start (not limited to the dates above), and the history of cash-outs
   async function cashOut() {
     const box = $('#cashout', body); if (!box) return;
@@ -226,6 +243,13 @@ export async function render(root) {
           ${hist.payouts.map((x) => `<tr><td class="small">${fmtDateTime(x.timestamp)}<div class="tiny muted">by ${esc(x.user_name || '')}</div></td><td>${x.party === 'owner' ? '<span class="pill warn">CEO</span>' : '<span class="pill info">Shop</span>'}${x.note ? `<div class="tiny muted">${esc(x.note)}</div>` : ''}</td>
             <td class="small">${esc(x.location_name)}</td><td class="r num"><b>${naira(x.amount)}</b></td><td class="small">${esc(x.method)}</td>
             <td class="r"><button class="btn sm ghost" data-undo="${x.id}" title="Remove a wrong entry">${icon('x')}</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="small muted">No cash-outs yet.</p>'}</div>`;
+      // fill the top button: everything this person may cash out, all branches
+      const can = (b, k) => b[k] && !(owner && k === 'branch') ? Math.max(0, N(b[k].available)) : 0;
+      const total = bal.branches.reduce((a, b) => a + can(b, 'owner') + can(b, 'branch'), 0);
+      const tEl = $('#co-total', body); const go = $('#co-go', body);
+      if (tEl) tEl.textContent = naira(total);
+      if (go) { go.disabled = total <= 0; go.title = total > 0 ? '' : 'Nothing to cash out yet — mark-up counts once invoices are paid'; go.onclick = goCashOut; }
+      if (openCashOut) { openCashOut = false; if (total > 0) setTimeout(goCashOut, 350); }
       box.onclick = async (e) => {
         const c = e.target.closest('[data-co]'); const u = e.target.closest('[data-undo]');
         if (c) {
@@ -242,6 +266,7 @@ export async function render(root) {
                 try {
                   await post('/markup/payouts', { clientId: 'mp' + Date.now(), party: k, locationId: b.id, amount: N(m.querySelector('#co-a').value), method: m.querySelector('#co-m').value, note: m.querySelector('#co-n').value.trim() });
                   close(); toast('Cash-out saved', 'ok'); cashOut();
+                  window.dispatchEvent(new Event('mtech:markup-changed'));
                 } catch (err) { toast(err.message, 'bad'); }
               };
             },
@@ -264,6 +289,7 @@ export async function render(root) {
         <div class="grid g2" style="margin-top:16px"><div class="card"><div class="card-head"><h3>CEO share by branch</h3></div><div class="list">${r.branches.map((b) => `<div class="li"><div class="grow"><b class="small">${esc(b.name)}</b>${N(b.ceo_share_receivable) ? `<div class="tiny muted">+ ${naira(b.ceo_share_receivable)} receivable</div>` : ''}</div><b class="num">${naira(b.ceo_share)}</b></div>`).join('') || emptyState('tag', 'Nothing yet')}</div></div>
         <div class="card"><div class="card-head"><h3>CEO share by day</h3></div><div id="mk"></div></div></div>
         <div id="cashout"></div>`;
+      body.insertAdjacentHTML('afterbegin', cashOutBar());
       animateCounts(body); cashOut();
       areaChart($('#mk', body), r.byDay.map((d) => ({ label: fmtDate(d.day, { year: false }), value: N(d.ceo_share) })), { color: 'var(--gold)' });
       return;
@@ -286,6 +312,7 @@ export async function render(root) {
       <div class="card"><div class="card-head"><h3>Sold below owner's price</h3></div><div class="list">${r.belowOwnerPrice.map((b) => `<div class="li"><div class="grow"><b class="small">${esc(b.name)} × ${b.qty}</b><div class="tiny muted">${esc(b.receipt_no)} · ${esc(b.staff || '')} · owner ${naira(b.list_price)} → sold ${naira(b.sold_at)}</div></div><b class="num small diff-neg">${naira(b.markup)}</b></div>`).join('') || emptyState('check', 'Nothing sold below price')}</div></div>
     </div>
     <div id="cashout"></div>`;
+    body.insertAdjacentHTML('afterbegin', cashOutBar());
     animateCounts(body); cashOut();
     areaChart($('#mk', body), r.byDay.map((d) => ({ label: fmtDate(d.day, { year: false }), value: N(d.markup_net) })), { color: 'var(--gold)' });
   }

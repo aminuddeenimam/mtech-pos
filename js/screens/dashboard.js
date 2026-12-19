@@ -9,6 +9,7 @@ import { openAI } from './ai.js';
 export async function render(root) {
   root.innerHTML = `
     <div class="grid g4 keep2 stagger" id="tiles"></div>
+    ${isManager() ? '<div id="mk-home"></div>' : ''}
     ${isManager() ? `<div class="card stock-total" id="stock-total" style="margin-top:16px"><div class="card-head"><h3>${icon('box')} ${isOwner() ? 'Total stock — all branches' : 'Total stock — this branch'}</h3><a class="link" href="#/reports">Stock report</a></div><div class="grid g4 keep2" id="st-tiles"><div class="skel" style="height:64px"></div></div></div>` : ''}
     <div class="grid" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);margin-top:16px" id="row2">
       <div class="card"><div class="card-head"><h3>Sales — last 14 days</h3><a class="link" href="#/reports">View reports</a></div><div id="chart"></div></div>
@@ -85,6 +86,7 @@ export async function render(root) {
     $('#debt', root).onclick = (e) => { const li = e.target.closest('[data-k]'); if (li) openCustomer(customerList().find((c) => String(c.key) === li.dataset.k)); };
 
     if (isManager()) stockTotal();
+    if (isManager()) markupHome();
     if (isManager()) {
       try {
         const r = await get(`/reports/summary?from=${encodeURIComponent(dayStart().toISOString())}`);
@@ -93,6 +95,21 @@ export async function render(root) {
         const sub = $('#profit-tile .sub', root); if (sub) sub.innerHTML = N(r.totals.netSales) && !N(r.totals.cost) ? '<span style="color:var(--warn)">Cost prices missing — add them in Stock for real profit</span>' : `${r.totals.marginPct}% margin after cost of goods`;
       } catch { const el = $('#profit-tile .val', root); if (el) { el.textContent = '—'; $('#profit-tile .sub', root).textContent = 'needs internet'; } }
     }
+  }
+  // "Mark-up ready to cash out" card — shown only when there is something to cash out
+  async function markupHome() {
+    const box = $('#mk-home', root); if (!box) return;
+    try {
+      const bal = await get(`/markup/balance${isOwner() ? '' : `?locationId=${S.branchId}`}`);
+      const can = (b, k) => b[k] && !(isOwner() && k === 'branch') ? Math.max(0, N(b[k].available)) : 0;
+      const total = bal.branches.reduce((a, b) => a + can(b, 'owner') + can(b, 'branch'), 0);
+      const recv = bal.branches.reduce((a, b) => a + (isOwner() ? N((b.owner || {}).receivable) : N((b.owner || {}).receivable) + N((b.branch || {}).receivable)), 0);
+      if (total <= 0 && recv <= 0) { box.innerHTML = ''; return; }
+      box.innerHTML = `<div class="card co-home" style="margin-top:16px"><div class="ico i-gold">${icon('wallet')}</div>
+        <div class="grow"><div class="small muted">${isOwner() ? 'Your CEO share ready to cash out' : 'Mark-up ready to cash out'}</div><b class="num big-num">${naira(total)}</b>
+          ${recv > 0 ? `<div class="tiny muted">+ ${naira(recv)} more once customers pay their invoices</div>` : ''}</div>
+        <a class="btn gold" href="#/reports?tab=markup&cashout=1" ${total > 0 ? '' : 'aria-disabled="true" style="pointer-events:none;opacity:.5"'}>${icon('wallet')}Cash out</a></div>`;
+    } catch { box.innerHTML = ''; } // offline: say nothing
   }
   async function stockTotal() {
     const box = $('#st-tiles', root); if (!box) return;

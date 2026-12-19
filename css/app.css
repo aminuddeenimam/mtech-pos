@@ -639,3 +639,12 @@ table.t tr.tot td { font-weight: 800; border-top: 2px solid var(--navy, #0b1f3a)
 .push-ask { position: fixed; left: 50%; transform: translateX(-50%); bottom: 96px; z-index: 95; gap: 12px; max-width: min(560px, calc(100vw - 24px)); width: max-content; align-items: center; }
 @media (min-width: 900px) { .push-ask { bottom: 24px; } }
 .push-ask .btn.ghost { color: #fff; } .push-ask .tiny { opacity: .8; font-weight: 500; }
+/* Mark-up cash out: button bar at the top of the report, card on the home screen */
+.co-bar { display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 14px; border-radius: 14px;
+  background: linear-gradient(135deg, rgba(201,162,63,.16), rgba(201,162,63,.05)); border: 1px solid rgba(201,162,63,.45); }
+.co-bar b.num { font-size: 22px; }
+.co-home { display: flex; align-items: center; gap: 14px; }
+.co-home .ico { flex: none; }
+.co-home .big-num { font-size: 24px; }
+@media (max-width: 560px) { .co-home { flex-wrap: wrap; } .co-home .btn { width: 100%; justify-content: center; } }
+.co-home a.btn { text-decoration: none; }
