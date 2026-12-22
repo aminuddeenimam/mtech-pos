@@ -5,6 +5,7 @@ import { S, on, productList, qtyOf, stockRow, isManager, isOwner, isBranchManage
 const seesSell = () => !isOwner(); // a branch's selling prices are private to that branch
 import { scanWithCamera } from './sell.js';
 import { printStockList } from '../print.js';
+import { mountItemHistory } from './itemhistory.js';
 
 const REASON = { opening: 'Opening stock', sale: 'Sold', void: 'Sale cancelled', return: 'Returned', receive: 'Received (PO)', transfer_out: 'Sent to branch', transfer_in: 'Received from branch', count: 'Stock take', damage: 'Damaged / lost', correction: 'Correction', restock: 'Restocked' };
 
@@ -104,8 +105,8 @@ export async function openProduct(p) {
       </div>
       <div class="small muted" style="margin-bottom:10px">${esc([p.category, p.brand, p.compatibility, p.barcode && 'Barcode ' + p.barcode, p.sku && 'SKU ' + p.sku].filter(Boolean).join(' · '))}</div>
       ${others.length ? `<div class="row wrap" style="margin-bottom:12px"><b class="small">Other branches:</b>${others.map((x) => `<span class="pill grey">${esc(x.l.name)}: ${int(x.q)}</span>`).join('')}</div>` : ''}
-      <div class="underline-tabs"><button class="on">Stock history</button></div>
-      <div id="hist"><div class="skel" style="height:120px"></div></div>`,
+      <h3 style="margin:4px 0 10px;font-size:1rem">${icon('history').replace('<svg', '<svg style="width:18px;height:18px;vertical-align:-3px"')} Item history</h3>
+      <div id="hist"></div>`,
     foot: `${p.track_stock !== false ? `<button class="btn" id="pa-in">${icon('plus')}Restock</button>${isManager() ? `<button class="btn" id="pa-adj">${icon('edit')}Adjust / write off</button>` : ''}` : ''}
       ${p.track_stock !== false && S.branchId ? `<button class="btn" id="pa-rq">${icon('send')}Request from a branch</button>` : ''}
       ${isBranchManager() ? `<button class="btn" id="pa-sp">${icon('tag')}Selling price</button>` : ''}
@@ -116,14 +117,7 @@ export async function openProduct(p) {
       const c = m.querySelector('#pa-edit'); if (c) c.onclick = () => { close(); productForm(p); };
       const sp = m.querySelector('#pa-sp'); if (sp) sp.onclick = () => { close(); sellPriceDialog(p); };
       const rq = m.querySelector('#pa-rq'); if (rq) rq.onclick = () => { close(); import('./requests.js').then((mod) => mod.newRequest({ items: [p] })); };
-      try {
-        const h = await get(`/products/${p.id}/history`);
-        m.querySelector('#hist').innerHTML = h.movements.length ? `<div class="small muted" style="margin-bottom:8px">Sold here in total: <b>${int(h.totals.sold_qty)}</b> · ${naira(h.totals.revenue)}</div>
-          <div class="table-wrap" style="max-height:300px"><table class="t"><thead><tr><th>When</th><th>What</th><th class="num">Change</th><th class="num">After</th><th class="hide-sm">By</th></tr></thead><tbody>
-          ${h.movements.map((x) => `<tr><td class="small">${fmtDateTime(x.timestamp)}</td><td>${REASON[x.reason] || x.reason}${x.note ? `<div class="tiny muted">${esc(x.note)}</div>` : ''}</td>
-            <td class="num"><b class="${x.qty_change > 0 ? 'diff-pos' : 'diff-neg'}">${x.qty_change > 0 ? '+' : ''}${x.qty_change}</b></td><td class="num">${x.qty_after}</td><td class="hide-sm small">${esc(x.user_name || '')}</td></tr>`).join('')}</tbody></table></div>`
-          : emptyState('history', 'No movements yet');
-      } catch (e) { m.querySelector('#hist').innerHTML = emptyState('wifiOff', 'History needs internet'); }
+      mountItemHistory(m.querySelector('#hist'), p); // purchases, transfers, sales, all stock changes
     },
   });
 }

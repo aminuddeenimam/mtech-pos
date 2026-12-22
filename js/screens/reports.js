@@ -22,7 +22,7 @@ export async function render(root) {
     if (preset === 'lastmonth') return [monthStart(-1), monthStart()];
     const y = new Date(); return [new Date(y.getFullYear(), 0, 1), now];
   };
-  const tabs0 = [['overview', 'Overview'], ...(isOwner() ? [['branches', 'Branches']] : []), ...(isManager() ? [['money', 'Money received']] : []), ['buyers', 'Who buys'], ...(isManager() ? [['markup', 'Mark-up'], ['staff', 'Staff']] : []), ['debtors', 'Debtors'], ['stock', 'Stock value'], ...(isManager() ? [['received', 'Stock received'], ['slow', 'Slow sellers']] : [])];
+  const tabs0 = [['overview', 'Overview'], ...(isOwner() ? [['branches', 'Branches']] : []), ...(isManager() ? [['money', 'Money received']] : []), ['buyers', 'Who buys'], ...(isManager() ? [['markup', 'Mark-up'], ['staff', 'Staff']] : []), ['debtors', 'Debtors'], ['stock', 'Stock value'], ['item', 'Item history'], ...(isManager() ? [['received', 'Stock received'], ['slow', 'Slow sellers']] : [])];
   const tabs = tabs0; if (tabs.some(([k]) => k === hp.get('tab'))) tab = hp.get('tab');
   root.innerHTML = `<div class="row wrap between" style="margin-bottom:14px">
       <div class="tabs" id="tabs">${tabs.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -38,7 +38,7 @@ export async function render(root) {
     try {
       if (tab === 'overview') await overview(); else if (tab === 'branches') await branchCards(); else if (tab === 'money') await moneyReceived(); else if (tab === 'buyers') await buyers(); else if (tab === 'received') await stockReceived();
       else if (tab === 'markup') await markup(); else if (tab === 'staff') await staff();
-      else if (tab === 'debtors') await debtors(); else if (tab === 'stock') await stock(); else await slow();
+      else if (tab === 'debtors') await debtors(); else if (tab === 'stock') await stock(); else if (tab === 'item') await itemTab(); else await slow();
     } catch (e) { body.innerHTML = emptyState('wifiOff', 'Reports need internet', e.message); }
   }
 
@@ -207,6 +207,9 @@ export async function render(root) {
     $('#pr-sales', body).onclick = printSales;
     $('#exp-top', body).onclick = () => downloadCSV('best-sellers.csv', [['Product', 'Qty', 'Revenue', ...(m ? ['Profit'] : [])], ...r.topProducts.map((p) => [p.name, p.qty, N(p.revenue), ...(m ? [N(p.profit)] : [])])]);
   }
+
+  // Item history: pick any item, see every purchase, transfer and sale of it
+  async function itemTab() { const m = await import('./itemhistory.js'); m.itemPicker(body); }
 
   // Big "Cash out" button at the top of the Mark-up report (the cash-out card itself is at the bottom)
   function cashOutBar() {
